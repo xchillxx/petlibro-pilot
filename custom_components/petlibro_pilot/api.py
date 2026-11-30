@@ -32,6 +32,17 @@ def hash_password(password: str) -> str:
     return md5(password.encode("utf-8")).hexdigest()  # noqa: S324 - vom Anbieter vorgegeben
 
 
+def _extract_list(data: Any) -> list[dict]:
+    """Geräteliste ist normalerweise eine Liste; zur Sicherheit auch {list|records|devices: [...]}."""
+    if isinstance(data, list):
+        return [d for d in data if isinstance(d, dict)]
+    if isinstance(data, dict):
+        for key in ("list", "records", "devices", "deviceList", "data"):
+            if isinstance(data.get(key), list):
+                return [d for d in data[key] if isinstance(d, dict)]
+    return []
+
+
 class PetlibroApi:
     """Zugriff auf api.us.petlibro.com (gilt auch für EU-Konten)."""
 
@@ -43,12 +54,14 @@ class PetlibroApi:
         time_zone: str,
         token: str | None = None,
         base_url: str = API_BASE_URL,
+        country: str = LOGIN_COUNTRY,
     ) -> None:
         self._session = session
         self._email = email
         self._password = password
         self._time_zone = time_zone
         self._base_url = base_url.rstrip("/")
+        self.country = country
         self.token = token
         self._login_lock = asyncio.Lock()
         self.on_token_change: Any = None  # Callback(token) zum Speichern
@@ -72,7 +85,7 @@ class PetlibroApi:
             payload = {
                 "appId": APP_ID,
                 "appSn": APP_SN,
-                "country": LOGIN_COUNTRY,
+                "country": self.country,
                 "email": self._email,
                 "password": hash_password(self._password),
                 "phoneBrand": "",
@@ -139,7 +152,13 @@ class PetlibroApi:
 
     async def list_devices(self) -> list[dict]:
         data = await self.request("/device/device/list", {})
-        return data if isinstance(data, list) else []
+        devices = _extract_list(data)
+        _LOGGER.debug(
+            "Geräteliste (%s): %s",
+            type(data).__name__,
+            [(d.get("productName"), d.get("productIdentifier"), d.get("deviceShareState")) for d in devices],
+        )
+        return devices
 
     async def real_info(self, serial: str) -> dict:
         data = await self.request("/device/device/realInfo", {"id": serial, "deviceSn": serial})

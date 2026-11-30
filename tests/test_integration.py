@@ -262,3 +262,37 @@ async def test_close_failure_keeps_open_and_retries(hass, fake_cloud):
     await hass.async_block_till_done()
     assert fake_cloud.calls[-1] == ("close", 500)
     assert hass.states.get(entity_id(hass, "sensor", "status")).state == "geschlossen"
+
+
+async def test_config_flow_falls_back_to_ha_country(hass, fake_cloud):
+    hass.config.country = "DE"
+    fake_cloud.only_country = "DE"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "geheim"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["country"] == "DE"
+    assert fake_cloud.logins == ["US", "DE"]
+
+
+async def test_config_flow_reports_missing_devices(hass, fake_cloud):
+    hass.config.country = "DE"
+    fake_cloud.only_country = "XX"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "geheim"}
+    )
+    assert result["errors"] == {"base": "no_devices"}
+
+    fake_cloud.only_country = None
+    fake_cloud.devices = [fake_cloud.devices[1]]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "geheim"}
+    )
+    assert result["errors"] == {"base": "no_wet_feeder"}
+    assert result["description_placeholders"]["found"] == "Brunnen (Dockstream Smart Fountain)"

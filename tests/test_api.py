@@ -58,3 +58,21 @@ async def test_error_code_raises(hass, aioclient_mock):
     with pytest.raises(PetlibroError):
         await api.manual_feed_now("SN", 2)
     assert aioclient_mock.mock_calls[0][2] == {"deviceSn": "SN", "plate": 2}
+
+
+async def test_device_list_wrapped_in_dict(hass, aioclient_mock):
+    aioclient_mock.post(
+        f"{BASE}/device/device/list",
+        json={"code": 0, "data": {"list": [{"deviceSn": "A", "productName": "Polar Wet Food Feeder"}]}},
+    )
+    api = PetlibroApi(async_get_clientsession(hass), "a@b.de", "pw", "Europe/Berlin", token="T")
+    assert [d["deviceSn"] for d in await api.list_devices()] == ["A"]
+
+
+async def test_login_sends_country(hass, aioclient_mock):
+    aioclient_mock.post(f"{BASE}/member/auth/login", json={"code": 0, "data": {"token": "T"}})
+    api = PetlibroApi(
+        async_get_clientsession(hass), "a@b.de", "pw", "Europe/Berlin", country="DE"
+    )
+    await api.login()
+    assert aioclient_mock.mock_calls[0][2]["country"] == "DE"

@@ -15,6 +15,7 @@ LOGIN_COUNTRY = "US"
 PASSWORD_MAX_LENGTH = 18  # Petlibro lehnt längere Passwörter ab (ILLEGAL_PASSWORD)
 
 CONF_TOKEN = "token"
+CONF_COUNTRY = "country"
 CONF_SCHEDULES = "schedules"
 
 UPDATE_INTERVAL = timedelta(seconds=60)

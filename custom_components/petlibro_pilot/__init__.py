@@ -21,9 +21,11 @@ from homeassistant.util import dt as dt_util
 
 from .api import PetlibroApi
 from .const import (
+    CONF_COUNTRY,
     CONF_SCHEDULES,
     CONF_TOKEN,
     DOMAIN,
+    LOGIN_COUNTRY,
     MAX_DURATION_MIN,
     MIN_DURATION_MIN,
     PLATES,
@@ -95,6 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PetlibroConfigEntry) -> 
         entry.data[CONF_PASSWORD],
         hass.config.time_zone,
         token=entry.data.get(CONF_TOKEN),
+        country=entry.data.get(CONF_COUNTRY, LOGIN_COUNTRY),
     )
 
     @callback

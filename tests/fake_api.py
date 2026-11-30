@@ -8,6 +8,8 @@ class FakeCloud:
         self.next_feed_id = 500
         self.calls = []
         self.fail_stop = 0
+        self.only_country = None  # Geräte nur bei diesem Login-Land
+        self.logins = []
         self.devices = [
             {"deviceSn": "AF0001", "productName": "Polar Wet Food Feeder",
              "productIdentifier": "PLAF109", "name": "Katzen-Bar", "online": True,
@@ -21,7 +23,8 @@ CLOUD = FakeCloud()
 
 
 class FakeApi:
-    def __init__(self, session, email, password, time_zone, token=None, base_url=None):
+    def __init__(self, session, email, password, time_zone, token=None, base_url=None, country="US"):
+        self.country = country
         self.token = token
         self.email = email
         self.password = password
@@ -31,10 +34,13 @@ class FakeApi:
         from custom_components.petlibro_pilot.api import PetlibroAuthError
         if self.password != "geheim":
             raise PetlibroAuthError("falsch")
+        CLOUD.logins.append(self.country)
         self.token = "tok"
         return "tok"
 
     async def list_devices(self):
+        if CLOUD.only_country and self.country != CLOUD.only_country:
+            return []
         return CLOUD.devices
 
     async def real_info(self, serial):
