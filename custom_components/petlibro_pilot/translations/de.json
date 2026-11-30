@@ -1,0 +1,221 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Petlibro-Konto",
+        "description": "Anmeldung mit dem Petlibro-Konto. Petlibro erlaubt nur eine Anmeldung pro Konto gleichzeitig – die App wird sonst abgemeldet. Empfehlung: zweites Konto anlegen und den Futterautomaten in der App dafür freigeben.",
+        "data": {
+          "email": "E-Mail",
+          "password": "Passwort"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Neu anmelden",
+        "description": "Passwort für {email} erneut eingeben.",
+        "data": {
+          "password": "Passwort"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "E-Mail oder Passwort falsch.",
+      "cannot_connect": "Petlibro-Cloud nicht erreichbar.",
+      "no_wet_feeder": "In diesem Konto wurde kein Wet Feeder gefunden.",
+      "password_too_long": "Petlibro akzeptiert höchstens 18 Zeichen."
+    },
+    "abort": {
+      "already_configured": "Dieses Konto ist schon eingerichtet.",
+      "reauth_successful": "Neu angemeldet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zeitpläne",
+        "description": "{list}",
+        "menu_options": {
+          "add": "Zeitplan hinzufügen",
+          "edit": "Zeitplan ändern",
+          "delete": "Zeitpläne löschen"
+        }
+      },
+      "add": {
+        "title": "Neuer Zeitplan",
+        "description": "An den gewählten Wochentagen zur Uhrzeit wird die Kachel nach vorne gedreht, geöffnet und nach der Dauer wieder geschlossen.",
+        "data": {
+          "name": "Name",
+          "weekdays": "Wochentage",
+          "time": "Uhrzeit",
+          "plate": "Kachel",
+          "duration": "Offen für (Minuten)",
+          "device_sn": "Gerät"
+        }
+      },
+      "edit": {
+        "title": "Zeitplan ändern",
+        "data": {
+          "schedule": "Zeitplan"
+        }
+      },
+      "edit_form": {
+        "title": "Zeitplan ändern",
+        "data": {
+          "name": "Name",
+          "weekdays": "Wochentage",
+          "time": "Uhrzeit",
+          "plate": "Kachel",
+          "duration": "Offen für (Minuten)",
+          "device_sn": "Gerät"
+        }
+      },
+      "delete": {
+        "title": "Zeitpläne löschen",
+        "data": {
+          "schedules": "Löschen"
+        }
+      }
+    },
+    "error": {
+      "no_weekday": "Mindestens einen Wochentag wählen."
+    },
+    "abort": {
+      "schedule_missing": "Zeitplan nicht gefunden."
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Montag",
+        "tue": "Dienstag",
+        "wed": "Mittwoch",
+        "thu": "Donnerstag",
+        "fri": "Freitag",
+        "sat": "Samstag",
+        "sun": "Sonntag"
+      }
+    },
+    "plate": {
+      "options": {
+        "1": "Kachel 1",
+        "2": "Kachel 2",
+        "3": "Kachel 3"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "open": {
+        "name": "Kachel öffnen"
+      },
+      "close": {
+        "name": "Schließen"
+      },
+      "rotate": {
+        "name": "Eine Kachel weiterdrehen"
+      }
+    },
+    "select": {
+      "plate": {
+        "name": "Kachel",
+        "state": {
+          "1": "Kachel 1",
+          "2": "Kachel 2",
+          "3": "Kachel 3"
+        }
+      }
+    },
+    "number": {
+      "duration": {
+        "name": "Öffnungsdauer"
+      }
+    },
+    "switch": {
+      "schedules": {
+        "name": "Zeitpläne aktiv"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "geschlossen": "Geschlossen",
+          "offen": "Offen",
+          "dreht": "Dreht",
+          "oeffnet": "Öffnet",
+          "schliesst": "Schließt",
+          "fehler": "Fehler"
+        }
+      },
+      "plate_position": {
+        "name": "Aktuelle Kachel"
+      },
+      "next_feeding": {
+        "name": "Nächste Fütterung"
+      },
+      "close_at": {
+        "name": "Schließt um"
+      },
+      "battery": {
+        "name": "Akku"
+      },
+      "wifi_rssi": {
+        "name": "WLAN-Signal"
+      }
+    },
+    "binary_sensor": {
+      "open_state": {
+        "name": "Deckel offen"
+      },
+      "online": {
+        "name": "Online"
+      },
+      "door_blocked": {
+        "name": "Deckel blockiert"
+      }
+    }
+  },
+  "services": {
+    "open_plate": {
+      "name": "Kachel öffnen",
+      "description": "Dreht die Kachel nach vorne, öffnet und schließt nach der Dauer.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Der Wet Feeder."
+        },
+        "plate": {
+          "name": "Kachel",
+          "description": "1, 2 oder 3."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Minuten; ohne Angabe gilt die eingestellte Öffnungsdauer."
+        }
+      }
+    },
+    "close": {
+      "name": "Schließen",
+      "description": "Schließt den Deckel sofort.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Der Wet Feeder."
+        }
+      }
+    },
+    "rotate_to": {
+      "name": "Auf Kachel drehen",
+      "description": "Dreht ohne zu öffnen.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Der Wet Feeder."
+        },
+        "plate": {
+          "name": "Kachel",
+          "description": "1, 2 oder 3."
+        }
+      }
+    }
+  }
+}

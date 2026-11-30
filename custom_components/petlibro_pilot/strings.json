@@ -1,0 +1,221 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Petlibro account",
+        "description": "Sign in with your Petlibro account. Petlibro allows only one active login per account – the app will be logged out otherwise. Recommended: create a second account and share the feeder with it in the app.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate",
+        "description": "Enter the password for {email} again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email or password.",
+      "cannot_connect": "Cannot reach the Petlibro cloud.",
+      "no_wet_feeder": "No wet feeder found in this account.",
+      "password_too_long": "Petlibro accepts at most 18 characters."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Re-authentication successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Schedules",
+        "description": "{list}",
+        "menu_options": {
+          "add": "Add schedule",
+          "edit": "Edit schedule",
+          "delete": "Delete schedules"
+        }
+      },
+      "add": {
+        "title": "New schedule",
+        "description": "On the chosen weekdays at the given time the tray is rotated to the front, opened and closed again after the duration.",
+        "data": {
+          "name": "Name",
+          "weekdays": "Weekdays",
+          "time": "Time",
+          "plate": "Tray",
+          "duration": "Open for (minutes)",
+          "device_sn": "Device"
+        }
+      },
+      "edit": {
+        "title": "Edit schedule",
+        "data": {
+          "schedule": "Schedule"
+        }
+      },
+      "edit_form": {
+        "title": "Edit schedule",
+        "data": {
+          "name": "Name",
+          "weekdays": "Weekdays",
+          "time": "Time",
+          "plate": "Tray",
+          "duration": "Open for (minutes)",
+          "device_sn": "Device"
+        }
+      },
+      "delete": {
+        "title": "Delete schedules",
+        "data": {
+          "schedules": "Delete"
+        }
+      }
+    },
+    "error": {
+      "no_weekday": "Choose at least one weekday."
+    },
+    "abort": {
+      "schedule_missing": "Schedule not found."
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      }
+    },
+    "plate": {
+      "options": {
+        "1": "Tray 1",
+        "2": "Tray 2",
+        "3": "Tray 3"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "open": {
+        "name": "Open tray"
+      },
+      "close": {
+        "name": "Close"
+      },
+      "rotate": {
+        "name": "Rotate one tray"
+      }
+    },
+    "select": {
+      "plate": {
+        "name": "Tray",
+        "state": {
+          "1": "Tray 1",
+          "2": "Tray 2",
+          "3": "Tray 3"
+        }
+      }
+    },
+    "number": {
+      "duration": {
+        "name": "Open duration"
+      }
+    },
+    "switch": {
+      "schedules": {
+        "name": "Schedules active"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "geschlossen": "Closed",
+          "offen": "Open",
+          "dreht": "Rotating",
+          "oeffnet": "Opening",
+          "schliesst": "Closing",
+          "fehler": "Error"
+        }
+      },
+      "plate_position": {
+        "name": "Current tray"
+      },
+      "next_feeding": {
+        "name": "Next feeding"
+      },
+      "close_at": {
+        "name": "Closes at"
+      },
+      "battery": {
+        "name": "Battery"
+      },
+      "wifi_rssi": {
+        "name": "Wi-Fi signal"
+      }
+    },
+    "binary_sensor": {
+      "open_state": {
+        "name": "Lid open"
+      },
+      "online": {
+        "name": "Online"
+      },
+      "door_blocked": {
+        "name": "Lid blocked"
+      }
+    }
+  },
+  "services": {
+    "open_plate": {
+      "name": "Open tray",
+      "description": "Rotates the tray to the front, opens it and closes after the duration.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The wet feeder."
+        },
+        "plate": {
+          "name": "Tray",
+          "description": "1, 2 or 3."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes; defaults to the configured open duration."
+        }
+      }
+    },
+    "close": {
+      "name": "Close",
+      "description": "Closes the lid now.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The wet feeder."
+        }
+      }
+    },
+    "rotate_to": {
+      "name": "Rotate to tray",
+      "description": "Rotates without opening.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The wet feeder."
+        },
+        "plate": {
+          "name": "Tray",
+          "description": "1, 2 or 3."
+        }
+      }
+    }
+  }
+}

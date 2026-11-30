@@ -1,0 +1,67 @@
+"""Simulierte Petlibro-Cloud für Tests."""
+
+
+class FakeCloud:
+    def __init__(self):
+        self.position = 1
+        self.feed_id = None
+        self.next_feed_id = 500
+        self.calls = []
+        self.fail_stop = 0
+        self.devices = [
+            {"deviceSn": "AF0001", "productName": "Polar Wet Food Feeder",
+             "productIdentifier": "PLAF109", "name": "Katzen-Bar", "online": True,
+             "softwareVersion": "2.0.35"},
+            {"deviceSn": "WF0002", "productName": "Dockstream Smart Fountain",
+             "productIdentifier": "PLWF105", "name": "Brunnen"},
+        ]
+
+
+CLOUD = FakeCloud()
+
+
+class FakeApi:
+    def __init__(self, session, email, password, time_zone, token=None, base_url=None):
+        self.token = token
+        self.email = email
+        self.password = password
+        self.on_token_change = None
+
+    async def login(self):
+        from custom_components.petlibro_pilot.api import PetlibroAuthError
+        if self.password != "geheim":
+            raise PetlibroAuthError("falsch")
+        self.token = "tok"
+        return "tok"
+
+    async def list_devices(self):
+        return CLOUD.devices
+
+    async def real_info(self, serial):
+        return {"platePosition": CLOUD.position, "online": True, "electricQuantity": 80,
+                "barnDoorError": False, "wifiRssi": -55}
+
+    async def wet_plan(self, serial):
+        return {"templateName": None, "manualFeedId": CLOUD.feed_id, "plan": []}
+
+    async def manual_feed_now(self, serial, plate):
+        CLOUD.calls.append(("open", CLOUD.position))
+        CLOUD.feed_id = CLOUD.next_feed_id
+        CLOUD.next_feed_id += 1
+        return None
+
+    async def stop_feed_now(self, serial, feed_id):
+        from custom_components.petlibro_pilot.api import PetlibroError
+        if CLOUD.fail_stop > 0:
+            CLOUD.fail_stop -= 1
+            raise PetlibroError("kaputt")
+        assert feed_id == CLOUD.feed_id
+        CLOUD.calls.append(("close", feed_id))
+        CLOUD.feed_id = None
+
+    async def rotate_one(self, serial):
+        CLOUD.calls.append(("rotate", CLOUD.position))
+        CLOUD.position = CLOUD.position % 3 + 1
+
+    async def feed_audio(self, serial):
+        return None

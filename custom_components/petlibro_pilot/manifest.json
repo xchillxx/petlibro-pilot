@@ -1,0 +1,12 @@
+{
+  "domain": "petlibro_pilot",
+  "name": "Petlibro Pilot",
+  "codeowners": ["@xchillxx"],
+  "config_flow": true,
+  "documentation": "https://github.com/xchillxx/petlibro-pilot",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/xchillxx/petlibro-pilot/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

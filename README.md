@@ -1,0 +1,43 @@
+# Petlibro Pilot
+
+Home-Assistant-Integration (HACS) für den **PETLIBRO Polar Wet Food Feeder** (Nassfutter-Automat mit drei Kacheln) – mit eigenen **Wochentags-Zeitplänen**, frei wählbarer **Kachel 1/2/3** und einstellbarer **Öffnungsdauer**.
+
+Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mahlzeiten neu gesetzt werden. Petlibro Pilot plant deshalb selbst in Home Assistant: zur Startzeit wird die gewünschte Kachel nach vorne gedreht, der Deckel geöffnet und nach der eingestellten Dauer wieder geschlossen.
+
+## Funktionen
+
+| Entität | Zweck |
+|---|---|
+| `select` Kachel | Kachel für „Kachel öffnen“ (1/2/3) |
+| `number` Öffnungsdauer | Minuten (1–720) für „Kachel öffnen“ |
+| `button` Kachel öffnen / Schließen / Eine Kachel weiterdrehen | Handbedienung |
+| `switch` Zeitpläne aktiv | alle Zeitpläne des Geräts an/aus |
+| `switch` Zeitplan *Name* | jeder Zeitplan einzeln an/aus |
+| `sensor` Status | geschlossen / dreht / öffnet / offen / schließt / fehler |
+| `sensor` Aktuelle Kachel, Nächste Fütterung, Schließt um, Akku, WLAN | Anzeige |
+| `binary_sensor` Deckel offen, Online, Deckel blockiert | Anzeige |
+
+**Zeitpläne** werden unter *Einstellungen → Geräte & Dienste → Petlibro Pilot → Konfigurieren* angelegt: Name, Wochentage, Uhrzeit, Kachel, Dauer.
+
+**Dienste** (für Automationen): `petlibro_pilot.open_plate` (Gerät, Kachel, Dauer), `petlibro_pilot.close`, `petlibro_pilot.rotate_to`.
+
+**Ereignis** `petlibro_pilot_feed` mit `action` = `opened` / `closed` / `failed` – z. B. für Push-Mitteilungen.
+
+Läuft Home Assistant während einer offenen Kachel neu an, wird die Schließzeit wiederhergestellt bzw. sofort geschlossen, wenn sie schon vorbei ist. Klappt das Schließen nicht, gibt es eine Benachrichtigung und alle 5 Minuten einen neuen Versuch.
+
+## Einrichtung
+
+1. HACS → Benutzerdefinierte Repositories → `https://github.com/xchillxx/petlibro-pilot` (Typ *Integration*) → installieren → HA neu starten.
+2. *Integration hinzufügen* → „Petlibro Pilot“ → E-Mail und Passwort des Petlibro-Kontos.
+
+> **Wichtig:** Petlibro erlaubt pro Konto nur eine aktive Anmeldung. Meldet sich Home Assistant an, wird die App abgemeldet (und umgekehrt). Empfehlung: ein zweites Petlibro-Konto anlegen, den Futterautomaten in der App mit diesem Konto teilen und das zweite Konto hier verwenden. Passwörter über 18 Zeichen lehnt Petlibro ab.
+
+Den Zeitplan in der Petlibro-App am besten leeren, damit sich App-Plan und HA-Plan nicht überschneiden.
+
+## Hinweise
+
+- Nutzt die (inoffizielle) Petlibro-Cloud-API wie die App; ohne Internet keine Steuerung.
+- „Jetzt füttern“ öffnet laut Cloud immer die Kachel, die gerade vorne steht – darum dreht Petlibro Pilot vorher schrittweise und prüft nach jedem Schritt die gemeldete Position.
+- Getestet mit simulierter Cloud; Rückmeldungen mit Diagnose-Download (*Gerät → Diagnose herunterladen*, Zugangsdaten werden geschwärzt) helfen.
+
+Lizenz: MIT

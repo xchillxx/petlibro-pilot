@@ -1,0 +1,152 @@
+"""Sensoren: Status, aktuelle Kachel, nächste Fütterung, Schließzeit, Akku, WLAN."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
+
+from . import PetlibroConfigEntry
+from .entity import PetlibroEntity
+from .feeder import WetFeeder
+from .schedule import Schedule, next_feeding
+
+STATUS_OPTIONS = ["geschlossen", "offen", "dreht", "oeffnet", "schliesst", "fehler"]
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: PetlibroConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    data = entry.runtime_data
+    entities: list[SensorEntity] = []
+    for feeder in data.feeders.values():
+        entities += [
+            StatusSensor(feeder, "status"),
+            PlatePositionSensor(feeder, "plate_position"),
+            NextFeedingSensor(feeder, "next_feeding", data.schedules_for(feeder.serial)),
+            CloseAtSensor(feeder, "close_at"),
+            BatterySensor(feeder, "battery"),
+            WifiSensor(feeder, "wifi_rssi"),
+        ]
+    async_add_entities(entities)
+
+
+class StatusSensor(PetlibroEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATUS_OPTIONS
+    _attr_icon = "mdi:information-outline"
+
+    @property
+    def native_value(self) -> str:
+        busy = self.feeder.busy
+        if busy == "rotate":
+            return "dreht"
+        if busy == "open":
+            return "oeffnet"
+        if busy == "close":
+            return "schliesst"
+        if self.feeder.is_open:
+            return "offen"
+        if self.feeder.last_error:
+            return "fehler"
+        return "geschlossen"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        active = self.feeder.active or {}
+        return {
+            "kachel": active.get("plate"),
+            "quelle": active.get("source"),
+            "geoeffnet_um": active.get("opened_at"),
+            "letzter_fehler": self.feeder.last_error,
+        }
+
+
+class PlatePositionSensor(PetlibroEntity, SensorEntity):
+    _attr_icon = "mdi:rotate-3d-variant"
+
+    @property
+    def native_value(self) -> int | None:
+        return self.feeder.plate_position
+
+
+class NextFeedingSensor(PetlibroEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, feeder: WetFeeder, key: str, schedules: list[Schedule]) -> None:
+        super().__init__(feeder, key)
+        self._schedules = schedules
+
+    def _next(self) -> tuple[datetime, Schedule] | None:
+        if not self.feeder.schedules_enabled:
+            return None
+        return next_feeding(
+            self._schedules,
+            dt_util.now(),
+            lambda s: self.feeder.schedule_enabled.get(s.id, True),
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        nxt = self._next()
+        return nxt[0] if nxt else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        nxt = self._next()
+        return {
+            "zeitplan": nxt[1].name if nxt else None,
+            "kachel": nxt[1].plate if nxt else None,
+            "dauer_min": nxt[1].duration if nxt else None,
+            "alle_zeitplaene": [s.describe() for s in self._schedules],
+        }
+
+
+class CloseAtSensor(PetlibroEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:timer-sand"
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.feeder.close_at
+
+
+class BatterySensor(PetlibroEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self) -> int | None:
+        value = self.feeder.real.get("electricQuantity", self.feeder.device.get("electricQuantity"))
+        return value if isinstance(value, (int, float)) else None
+
+
+class WifiSensor(PetlibroEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    @property
+    def native_value(self) -> int | None:
+        value = self.feeder.real.get("wifiRssi")
+        return value if isinstance(value, int) else None

@@ -1,0 +1,264 @@
+"""Integrationstests mit simulierter Cloud."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
+
+from custom_components.petlibro_pilot.const import DOMAIN
+
+from . import fake_api
+from .fake_api import FakeApi, FakeCloud
+
+SN = "AF0001"
+
+
+async def _no_pause(_seconds):
+    return None
+
+
+@pytest.fixture(autouse=True)
+def fake_cloud():
+    fake_api.CLOUD = FakeCloud()
+    with (
+        patch("custom_components.petlibro_pilot.PetlibroApi", FakeApi),
+        patch("custom_components.petlibro_pilot.config_flow.PetlibroApi", FakeApi),
+        patch("custom_components.petlibro_pilot.feeder._pause", _no_pause),
+    ):
+        yield fake_api.CLOUD
+
+
+def entity_id(hass, platform, key):
+    return er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{SN}_{key}")
+
+
+async def setup_entry(hass, options=None, stored=None, hass_storage=None):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="a@b.de",
+        data={"email": "a@b.de", "password": "geheim", "token": "tok"},
+        options=options or {"schedules": []},
+    )
+    entry.add_to_hass(hass)
+    if stored is not None and hass_storage is not None:
+        hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {"version": 1, "key": "x", "data": stored}
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_config_flow(hass: HomeAssistant, fake_cloud):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "falsch"}
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "geheim"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["token"] == "tok"
+    assert result["options"] == {"schedules": []}
+
+
+async def test_only_wet_feeder_gets_entities(hass, fake_cloud):
+    await setup_entry(hass)
+    devices = dr.async_entries_for_config_entry(
+        dr.async_get(hass), hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    )
+    assert [d.name for d in devices] == ["Katzen-Bar"]
+    assert hass.states.get(entity_id(hass, "sensor", "plate_position")).state == "1"
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "geschlossen"
+
+
+async def test_open_selected_plate_then_auto_close(hass, fake_cloud):
+    await setup_entry(hass)
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": entity_id(hass, "select", "plate"), "option": "3"}, blocking=True,
+    )
+    await hass.services.async_call(
+        "number", "set_value",
+        {"entity_id": entity_id(hass, "number", "duration"), "value": 10}, blocking=True,
+    )
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_feed", lambda e: events.append(e.data["action"]))
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id(hass, "button", "open")}, blocking=True
+    )
+    await hass.async_block_till_done()
+    # 1 → 2 → 3, dann öffnen
+    assert fake_cloud.calls == [("rotate", 1), ("rotate", 2), ("open", 3)]
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "offen"
+    assert hass.states.get(entity_id(hass, "binary_sensor", "open_state")).state == "on"
+    close_at = hass.states.get(entity_id(hass, "sensor", "close_at")).state
+    assert close_at not in ("unknown", "unavailable")
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=9))
+    await hass.async_block_till_done()
+    assert ("close", 500) not in fake_cloud.calls
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await hass.async_block_till_done()
+    assert fake_cloud.calls[-1] == ("close", 500)
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "geschlossen"
+    assert events == ["opened", "closed"]
+
+
+async def test_open_service_and_rotate_guard(hass, fake_cloud):
+    await setup_entry(hass)
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, SN)})
+    await hass.services.async_call(
+        DOMAIN, "open_plate", {"device_id": device.id, "plate": 2, "duration": 5}, blocking=True
+    )
+    assert fake_cloud.calls == [("rotate", 1), ("open", 2)]
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN, "rotate_to", {"device_id": device.id, "plate": 1}, blocking=True
+        )
+    # Neue Öffnung schließt die laufende zuerst.
+    await hass.services.async_call(
+        DOMAIN, "open_plate", {"device_id": device.id, "plate": 1, "duration": 5}, blocking=True
+    )
+    assert fake_cloud.calls[2:] == [("close", 500), ("rotate", 2), ("rotate", 3), ("open", 1)]
+    await hass.services.async_call(DOMAIN, "close", {"device_id": device.id}, blocking=True)
+    assert fake_cloud.calls[-1] == ("close", 501)
+
+
+async def test_options_flow_add_edit_delete(hass, fake_cloud):
+    entry = await setup_entry(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["add"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "add"})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"name": "Abend", "weekdays": [], "time": "18:00:00", "plate": "2", "duration": 20},
+    )
+    assert result["errors"] == {"weekdays": "no_weekday"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"name": "Abend", "weekdays": ["sat", "sun"], "time": "18:00:00", "plate": "2", "duration": 20},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    sched = entry.options["schedules"][0]
+    assert sched | {"id": "x"} == {
+        "id": "x", "name": "Abend", "device_sn": SN, "weekdays": ["sat", "sun"],
+        "time": "18:00", "plate": 2, "duration": 20,
+    }
+    switch_id = er.async_get(hass).async_get_entity_id("switch", DOMAIN, f"{SN}_schedule_{sched['id']}")
+    assert hass.states.get(switch_id).state == "on"
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "edit"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"schedule": sched["id"]})
+    assert result["step_id"] == "edit_form"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"name": "Abend", "weekdays": ["fri"], "time": "19:15", "plate": "3", "duration": 15},
+    )
+    await hass.async_block_till_done()
+    assert entry.options["schedules"][0]["weekdays"] == ["fri"]
+    assert entry.options["schedules"][0]["id"] == sched["id"]
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "delete"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"schedules": [sched["id"]]})
+    await hass.async_block_till_done()
+    assert entry.options["schedules"] == []
+
+
+async def test_schedule_fires_only_on_weekday_and_when_enabled(hass, fake_cloud, freezer):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    freezer.move_to("2026-11-30 06:00:00+01:00")  # Montag
+    sched = {"id": "s1", "name": "Früh", "device_sn": SN, "weekdays": ["mon"],
+             "time": "07:00", "plate": 2, "duration": 30}
+    await setup_entry(hass, options={"schedules": [sched]})
+    nxt = hass.states.get(entity_id(hass, "sensor", "next_feeding"))
+    assert dt_util.parse_datetime(nxt.state) == dt_util.parse_datetime("2026-11-30T06:00:00+00:00")
+    assert nxt.attributes["kachel"] == 2
+
+    freezer.move_to("2026-11-30 07:00:00+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert fake_cloud.calls == [("rotate", 1), ("open", 2)]
+
+    freezer.move_to("2026-11-30 07:31:00+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert fake_cloud.calls[-1] == ("close", 500)
+
+    # Dienstag: nichts
+    freezer.move_to("2026-12-01 07:00:00+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(fake_cloud.calls) == 3
+
+    # Nächster Montag, aber Zeitplan aus
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": entity_id(hass, "switch", "schedule_s1")}, blocking=True
+    )
+    freezer.move_to("2026-12-07 07:00:00+01:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(fake_cloud.calls) == 3
+    assert hass.states.get(entity_id(hass, "sensor", "next_feeding")).state == "unknown"
+
+
+async def test_restore_overdue_open_closes(hass, fake_cloud, hass_storage):
+    fake_cloud.feed_id = 77
+    past = (dt_util.utcnow() - timedelta(minutes=5)).isoformat()
+    stored = {SN: {"active": {"plate": 2, "feed_id": 77, "opened_at": past, "close_at": past,
+                              "duration": 10, "source": "knopf"},
+                   "schedules_enabled": True, "schedule_enabled": {},
+                   "manual_plate": 2, "manual_duration": 15}}
+    await setup_entry(hass, stored=stored, hass_storage=hass_storage)
+    await hass.async_block_till_done()
+    assert fake_cloud.calls == [("close", 77)]
+    assert hass.states.get(entity_id(hass, "select", "plate")).state == "2"
+    assert hass.states.get(entity_id(hass, "number", "duration")).state == "15"
+
+
+async def test_restore_running_open_keeps_timer(hass, fake_cloud, hass_storage):
+    fake_cloud.feed_id = 88
+    now = dt_util.utcnow()
+    stored = {SN: {"active": {"plate": 1, "feed_id": 88, "opened_at": now.isoformat(),
+                              "close_at": (now + timedelta(minutes=10)).isoformat(),
+                              "duration": 10, "source": "knopf"}}}
+    await setup_entry(hass, stored=stored, hass_storage=hass_storage)
+    assert fake_cloud.calls == []
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "offen"
+    async_fire_time_changed(hass, now + timedelta(minutes=11))
+    await hass.async_block_till_done()
+    assert fake_cloud.calls == [("close", 88)]
+
+
+async def test_close_failure_keeps_open_and_retries(hass, fake_cloud):
+    await setup_entry(hass)
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, SN)})
+    await hass.services.async_call(
+        DOMAIN, "open_plate", {"device_id": device.id, "plate": 1, "duration": 1}, blocking=True
+    )
+    fake_cloud.fail_stop = 3
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_feed", lambda e: events.append(e.data["action"]))
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=2))
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "offen"
+    assert events == ["failed"]
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=8))
+    await hass.async_block_till_done()
+    assert fake_cloud.calls[-1] == ("close", 500)
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "geschlossen"
