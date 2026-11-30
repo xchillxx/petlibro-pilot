@@ -296,3 +296,31 @@ async def test_config_flow_reports_missing_devices(hass, fake_cloud):
     )
     assert result["errors"] == {"base": "no_wet_feeder"}
     assert result["description_placeholders"]["found"] == "Brunnen (Dockstream Smart Fountain)"
+
+
+async def test_config_flow_login_error_us_then_de_works(hass, fake_cloud):
+    hass.config.country = "DE"
+    fake_cloud.login_errors = {"US": "Login fehlgeschlagen (1105: REGION)"}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "geheim"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["country"] == "DE"
+
+
+async def test_config_flow_shows_cloud_error(hass, fake_cloud):
+    hass.config.country = "DE"
+    fake_cloud.login_errors = {"US": "Login fehlgeschlagen (1105: REGION)", "DE": "Login fehlgeschlagen (1106: X)"}
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "geheim"}
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["description_placeholders"]["detail"] == (
+        "US: Login fehlgeschlagen (1105: REGION); DE: Login fehlgeschlagen (1106: X)"
+    )

@@ -132,7 +132,7 @@ class PetlibroApi:
             except (TimeoutError, aiohttp.ClientError) as err:
                 last_err = err
                 await asyncio.sleep(2 * (attempt + 1))
-        raise PetlibroError(f"{path}: {last_err}")
+        raise PetlibroError(f"{path}: {type(last_err).__name__} {last_err}".strip())
 
     async def request(self, path: str, payload: dict | None = None) -> Any:
         """POST mit automatischem Neu-Login bei abgelaufenem Token."""

@@ -18,8 +18,8 @@
       }
     },
     "error": {
-      "invalid_auth": "Invalid email or password.",
-      "cannot_connect": "Cannot reach the Petlibro cloud.",
+      "invalid_auth": "Invalid email or password. Response: {detail}",
+      "cannot_connect": "The Petlibro cloud rejected the request. Response: {detail}",
       "no_wet_feeder": "No wet feeder found. Devices found: {found}",
       "password_too_long": "Petlibro accepts at most 18 characters.",
       "no_devices": "The account reports no devices. Is the feeder shared with this account and the invitation accepted in the app?"

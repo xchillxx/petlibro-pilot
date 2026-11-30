@@ -18,8 +18,8 @@
       }
     },
     "error": {
-      "invalid_auth": "E-Mail oder Passwort falsch.",
-      "cannot_connect": "Petlibro-Cloud nicht erreichbar.",
+      "invalid_auth": "E-Mail oder Passwort falsch. Antwort: {detail}",
+      "cannot_connect": "Petlibro-Cloud hat die Anmeldung nicht angenommen. Antwort: {detail}",
       "no_wet_feeder": "Kein Wet Feeder gefunden. Gefundene Geräte: {found}",
       "password_too_long": "Petlibro akzeptiert höchstens 18 Zeichen.",
       "no_devices": "Das Konto meldet keine Geräte. Ist der Futterautomat mit diesem Konto geteilt und die Einladung in der App angenommen (Gerät erscheint dort als „Geteilt“)?"

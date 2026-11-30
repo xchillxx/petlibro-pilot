@@ -64,19 +64,25 @@ STEP_USER_SCHEMA = vol.Schema(
 async def _validate(hass, email: str, password: str) -> tuple[str, str, list[dict]]:
     """Login testen; liefert Token, Login-Land und alle Geräte des Kontos.
 
-    Liefert das Konto mit Land „US“ keine Geräte, wird das Land der HA-Installation
-    (z. B. „DE“) versucht.
+    Versucht Land „US“ und das Land der HA-Installation (z. B. „DE“). Ein Fehler bei
+    einem Land bricht nicht ab; erst wenn alle scheitern, wird der Fehler gemeldet.
     """
     countries = [LOGIN_COUNTRY]
     if hass.config.country and hass.config.country.upper() not in countries:
         countries.append(hass.config.country.upper())
     result: tuple[str, str, list[dict]] | None = None
+    failures: list[tuple[str, PetlibroError]] = []
     for country in countries:
         api = PetlibroApi(
             async_get_clientsession(hass), email, password, hass.config.time_zone, country=country
         )
-        token = await api.login()
-        devices = await api.list_devices()
+        try:
+            token = await api.login()
+            devices = await api.list_devices()
+        except PetlibroError as err:
+            _LOGGER.warning("Petlibro-Anmeldung mit Land %s fehlgeschlagen: %s", country, err)
+            failures.append((country, err))
+            continue
         _LOGGER.info(
             "Petlibro-Konto (Land %s) meldet %s Geräte: %s",
             country,
@@ -87,8 +93,12 @@ async def _validate(hass, email: str, password: str) -> tuple[str, str, list[dic
             result = (token, country, devices)
         if any(is_wet_feeder(d) for d in devices):
             return token, country, devices
-    assert result is not None
-    return result
+    if result is not None:
+        return result
+    summary = "; ".join(f"{c}: {e}" for c, e in failures)
+    if all(isinstance(e, PetlibroAuthError) for _, e in failures):
+        raise PetlibroAuthError(summary)
+    raise PetlibroError(summary)
 
 
 def _describe_devices(devices: list[dict]) -> str:
@@ -106,6 +116,7 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         found = ""
+        detail = ""
         if user_input is not None:
             email = user_input[CONF_EMAIL].strip()
             password = user_input[CONF_PASSWORD]
@@ -116,10 +127,12 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 try:
                     token, country, devices = await _validate(self.hass, email, password)
-                except PetlibroAuthError:
+                except PetlibroAuthError as err:
                     errors["base"] = "invalid_auth"
-                except PetlibroError:
+                    detail = str(err)
+                except PetlibroError as err:
                     errors["base"] = "cannot_connect"
+                    detail = str(err)
                 else:
                     if not any(is_wet_feeder(d) for d in devices):
                         errors["base"] = "no_devices" if not devices else "no_wet_feeder"
@@ -139,7 +152,7 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, user_input or {}),
             errors=errors,
-            description_placeholders={"found": found},
+            description_placeholders={"found": found, "detail": detail},
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
@@ -149,15 +162,18 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        detail = ""
         entry = self._get_reauth_entry()
         if user_input is not None:
             password = user_input[CONF_PASSWORD]
             try:
                 token, country, _ = await _validate(self.hass, entry.data[CONF_EMAIL], password)
-            except PetlibroAuthError:
+            except PetlibroAuthError as err:
                 errors["base"] = "invalid_auth"
-            except PetlibroError:
+                detail = str(err)
+            except PetlibroError as err:
                 errors["base"] = "cannot_connect"
+                detail = str(err)
             else:
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: password, CONF_TOKEN: token, CONF_COUNTRY: country}
@@ -171,7 +187,7 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 }
             ),
-            description_placeholders={"email": entry.data[CONF_EMAIL]},
+            description_placeholders={"email": entry.data[CONF_EMAIL], "detail": detail},
             errors=errors,
         )
 
