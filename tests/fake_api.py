@@ -11,6 +11,7 @@ class FakeCloud:
         self.only_country = None  # Geräte nur bei diesem Login-Land
         self.logins = []
         self.login_errors = {}  # Land -> Fehlermeldung
+        self.password = "geheim"
         self.devices = [
             {"deviceSn": "AF0001", "productName": "Polar Wet Food Feeder",
              "productIdentifier": "PLAF109", "name": "Katzen-Bar", "online": True,
@@ -33,7 +34,7 @@ class FakeApi:
 
     async def login(self):
         from custom_components.petlibro_pilot.api import PetlibroAuthError
-        if self.password != "geheim":
+        if self.password != CLOUD.password:
             raise PetlibroAuthError("falsch")
         CLOUD.logins.append(self.country)
         if self.country in CLOUD.login_errors:

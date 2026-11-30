@@ -324,3 +324,18 @@ async def test_config_flow_shows_cloud_error(hass, fake_cloud):
     assert result["description_placeholders"]["detail"] == (
         "US: Login fehlgeschlagen (1105: REGION); DE: Login fehlgeschlagen (1106: X)"
     )
+
+
+async def test_long_password_is_tried(hass, fake_cloud):
+    fake_cloud.password = "x" * 25
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "y" * 25}
+    )
+    assert result["errors"] == {"base": "password_too_long"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "password": "x" * 25}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY

@@ -122,32 +122,33 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
             password = user_input[CONF_PASSWORD]
             await self.async_set_unique_id(email.lower())
             self._abort_if_unique_id_configured()
-            if len(password) > PASSWORD_MAX_LENGTH:
-                errors["base"] = "password_too_long"
+            try:
+                token, country, devices = await _validate(self.hass, email, password)
+            except PetlibroAuthError as err:
+                errors["base"] = (
+                    "password_too_long"
+                    if len(password) > PASSWORD_MAX_LENGTH
+                    else "invalid_auth"
+                )
+                detail = str(err)
+            except PetlibroError as err:
+                errors["base"] = "cannot_connect"
+                detail = str(err)
             else:
-                try:
-                    token, country, devices = await _validate(self.hass, email, password)
-                except PetlibroAuthError as err:
-                    errors["base"] = "invalid_auth"
-                    detail = str(err)
-                except PetlibroError as err:
-                    errors["base"] = "cannot_connect"
-                    detail = str(err)
+                if not any(is_wet_feeder(d) for d in devices):
+                    errors["base"] = "no_devices" if not devices else "no_wet_feeder"
+                    found = _describe_devices(devices)
                 else:
-                    if not any(is_wet_feeder(d) for d in devices):
-                        errors["base"] = "no_devices" if not devices else "no_wet_feeder"
-                        found = _describe_devices(devices)
-                    else:
-                        return self.async_create_entry(
-                            title=f"Petlibro ({email})",
-                            data={
-                                CONF_EMAIL: email,
-                                CONF_PASSWORD: password,
-                                CONF_TOKEN: token,
-                                CONF_COUNTRY: country,
-                            },
-                            options={CONF_SCHEDULES: []},
-                        )
+                    return self.async_create_entry(
+                        title=f"Petlibro ({email})",
+                        data={
+                            CONF_EMAIL: email,
+                            CONF_PASSWORD: password,
+                            CONF_TOKEN: token,
+                            CONF_COUNTRY: country,
+                        },
+                        options={CONF_SCHEDULES: []},
+                    )
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, user_input or {}),
@@ -169,7 +170,9 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 token, country, _ = await _validate(self.hass, entry.data[CONF_EMAIL], password)
             except PetlibroAuthError as err:
-                errors["base"] = "invalid_auth"
+                errors["base"] = (
+                    "password_too_long" if len(password) > PASSWORD_MAX_LENGTH else "invalid_auth"
+                )
                 detail = str(err)
             except PetlibroError as err:
                 errors["base"] = "cannot_connect"

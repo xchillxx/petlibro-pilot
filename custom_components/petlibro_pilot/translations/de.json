@@ -21,7 +21,7 @@
       "invalid_auth": "E-Mail oder Passwort falsch. Antwort: {detail}",
       "cannot_connect": "Petlibro-Cloud hat die Anmeldung nicht angenommen. Antwort: {detail}",
       "no_wet_feeder": "Kein Wet Feeder gefunden. Gefundene Geräte: {found}",
-      "password_too_long": "Petlibro akzeptiert höchstens 18 Zeichen.",
+      "password_too_long": "Petlibro hat das Passwort abgelehnt. Bekannt ist, dass die Cloud bei Passwörtern über 18 Zeichen „ILLEGAL_PASSWORD“ meldet, auch wenn die App sie annimmt. Abhilfe: Passwort des Kontos in der App auf höchstens 18 Zeichen ändern. Antwort: {detail}",
       "no_devices": "Das Konto meldet keine Geräte. Ist der Futterautomat mit diesem Konto geteilt und die Einladung in der App angenommen (Gerät erscheint dort als „Geteilt“)?"
     },
     "abort": {

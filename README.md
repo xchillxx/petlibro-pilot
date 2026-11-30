@@ -30,7 +30,7 @@ Läuft Home Assistant während einer offenen Kachel neu an, wird die Schließzei
 1. HACS → Benutzerdefinierte Repositories → `https://github.com/xchillxx/petlibro-pilot` (Typ *Integration*) → installieren → HA neu starten.
 2. *Integration hinzufügen* → „Petlibro Pilot“ → E-Mail und Passwort des Petlibro-Kontos.
 
-> **Wichtig:** Petlibro erlaubt pro Konto nur eine aktive Anmeldung. Meldet sich Home Assistant an, wird die App abgemeldet (und umgekehrt). Empfehlung: ein zweites Petlibro-Konto anlegen, den Futterautomaten in der App mit diesem Konto teilen und das zweite Konto hier verwenden. Passwörter über 18 Zeichen lehnt Petlibro ab.
+> **Wichtig:** Petlibro erlaubt pro Konto nur eine aktive Anmeldung. Meldet sich Home Assistant an, wird die App abgemeldet (und umgekehrt). Empfehlung: ein zweites Petlibro-Konto anlegen, den Futterautomaten in der App mit diesem Konto teilen und das zweite Konto hier verwenden. Lehnt Petlibro ein Passwort mit mehr als 18 Zeichen ab („ILLEGAL_PASSWORD“, obwohl die App es annimmt), hilft ein kürzeres Passwort für das Konto.
 
 Den Zeitplan in der Petlibro-App am besten leeren, damit sich App-Plan und HA-Plan nicht überschneiden.
 
