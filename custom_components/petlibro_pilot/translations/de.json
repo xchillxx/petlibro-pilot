@@ -113,6 +113,9 @@
       },
       "rotate": {
         "name": "Eine Kachel weiterdrehen"
+      },
+      "sound": {
+        "name": "Ton abspielen"
       }
     },
     "select": {
@@ -161,6 +164,9 @@
       },
       "wifi_rssi": {
         "name": "WLAN-Signal"
+      },
+      "last_feeding": {
+        "name": "Letzte Fütterung"
       }
     },
     "binary_sensor": {
@@ -215,6 +221,94 @@
         "plate": {
           "name": "Kachel",
           "description": "1, 2 oder 3."
+        }
+      }
+    },
+    "add_schedule": {
+      "name": "Zeitplan anlegen",
+      "description": "Legt einen Wochentags-Zeitplan an.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Der Wet Feeder."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Bezeichnung, z. B. Frühstück."
+        },
+        "weekdays": {
+          "name": "Wochentage",
+          "description": "mon … sun"
+        },
+        "time": {
+          "name": "Uhrzeit",
+          "description": "HH:MM"
+        },
+        "plate": {
+          "name": "Kachel",
+          "description": "1, 2 oder 3."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Minuten offen."
+        },
+        "enabled": {
+          "name": "Aktiv",
+          "description": "Zeitplan an/aus."
+        }
+      }
+    },
+    "update_schedule": {
+      "name": "Zeitplan ändern",
+      "description": "Ändert einen Zeitplan; nur angegebene Felder.",
+      "fields": {
+        "schedule_id": {
+          "name": "Zeitplan-ID",
+          "description": "ID des Zeitplans (Attribut id am Zeitplan-Schalter)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Bezeichnung, z. B. Frühstück."
+        },
+        "weekdays": {
+          "name": "Wochentage",
+          "description": "mon … sun"
+        },
+        "time": {
+          "name": "Uhrzeit",
+          "description": "HH:MM"
+        },
+        "plate": {
+          "name": "Kachel",
+          "description": "1, 2 oder 3."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Minuten offen."
+        },
+        "enabled": {
+          "name": "Aktiv",
+          "description": "Zeitplan an/aus."
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "Zeitplan löschen",
+      "description": "Löscht einen Zeitplan.",
+      "fields": {
+        "schedule_id": {
+          "name": "Zeitplan-ID",
+          "description": "ID des Zeitplans (Attribut id am Zeitplan-Schalter)."
+        }
+      }
+    },
+    "play_sound": {
+      "name": "Ton abspielen",
+      "description": "Spielt den Lockton am Gerät ab.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Der Wet Feeder."
         }
       }
     }

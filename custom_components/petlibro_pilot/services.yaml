@@ -39,3 +39,89 @@ rotate_to:
         select:
           options: ["1", "2", "3"]
           translation_key: plate
+play_sound:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: petlibro_pilot
+add_schedule:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: petlibro_pilot
+    name:
+      required: true
+      selector:
+        text:
+    weekdays:
+      required: true
+      selector:
+        select:
+          multiple: true
+          options: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+          translation_key: weekday
+    time:
+      required: true
+      selector:
+        time:
+    plate:
+      required: true
+      selector:
+        select:
+          options: ["1", "2", "3"]
+          translation_key: plate
+    duration:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 720
+          unit_of_measurement: min
+          mode: box
+    enabled:
+      required: false
+      selector:
+        boolean:
+update_schedule:
+  fields:
+    schedule_id:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    weekdays:
+      selector:
+        select:
+          multiple: true
+          options: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+          translation_key: weekday
+    time:
+      selector:
+        time:
+    plate:
+      selector:
+        select:
+          options: ["1", "2", "3"]
+          translation_key: plate
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 720
+          unit_of_measurement: min
+          mode: box
+    enabled:
+      selector:
+        boolean:
+delete_schedule:
+  fields:
+    schedule_id:
+      required: true
+      selector:
+        text:

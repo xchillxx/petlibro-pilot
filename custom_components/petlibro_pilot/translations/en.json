@@ -113,6 +113,9 @@
       },
       "rotate": {
         "name": "Rotate one tray"
+      },
+      "sound": {
+        "name": "Play sound"
       }
     },
     "select": {
@@ -161,6 +164,9 @@
       },
       "wifi_rssi": {
         "name": "Wi-Fi signal"
+      },
+      "last_feeding": {
+        "name": "Last feeding"
       }
     },
     "binary_sensor": {
@@ -215,6 +221,94 @@
         "plate": {
           "name": "Tray",
           "description": "1, 2 or 3."
+        }
+      }
+    },
+    "add_schedule": {
+      "name": "Add schedule",
+      "description": "Adds a weekday schedule.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The wet feeder."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Label, e.g. breakfast."
+        },
+        "weekdays": {
+          "name": "Weekdays",
+          "description": "mon … sun"
+        },
+        "time": {
+          "name": "Time",
+          "description": "HH:MM"
+        },
+        "plate": {
+          "name": "Tray",
+          "description": "1, 2 or 3."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes open."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Schedule on/off."
+        }
+      }
+    },
+    "update_schedule": {
+      "name": "Update schedule",
+      "description": "Updates a schedule; only given fields.",
+      "fields": {
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Schedule id (attribute id of the schedule switch)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Label, e.g. breakfast."
+        },
+        "weekdays": {
+          "name": "Weekdays",
+          "description": "mon … sun"
+        },
+        "time": {
+          "name": "Time",
+          "description": "HH:MM"
+        },
+        "plate": {
+          "name": "Tray",
+          "description": "1, 2 or 3."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes open."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Schedule on/off."
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "Delete schedule",
+      "description": "Deletes a schedule.",
+      "fields": {
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Schedule id (attribute id of the schedule switch)."
+        }
+      }
+    },
+    "play_sound": {
+      "name": "Play sound",
+      "description": "Plays the call sound on the device.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The wet feeder."
         }
       }
     }

@@ -40,6 +40,7 @@ async def async_setup_entry(
             PlatePositionSensor(feeder, "plate_position"),
             NextFeedingSensor(feeder, "next_feeding", data.schedules_for(feeder.serial)),
             CloseAtSensor(feeder, "close_at"),
+            LastFeedingSensor(feeder, "last_feeding"),
             BatterySensor(feeder, "battery"),
             WifiSensor(feeder, "wifi_rssi"),
         ]
@@ -125,6 +126,22 @@ class CloseAtSensor(PetlibroEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         return self.feeder.close_at
+
+
+class LastFeedingSensor(PetlibroEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:history"
+
+    @property
+    def native_value(self) -> datetime | None:
+        for item in self.feeder.history:
+            if not item.get("error"):
+                return dt_util.parse_datetime(item["opened_at"])
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"verlauf": self.feeder.history[:10]}
 
 
 class BatterySensor(PetlibroEntity, SensorEntity):

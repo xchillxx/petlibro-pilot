@@ -75,4 +75,5 @@ class FakeApi:
         CLOUD.position = CLOUD.position % 3 + 1
 
     async def feed_audio(self, serial):
+        CLOUD.calls.append(("sound", serial))
         return None

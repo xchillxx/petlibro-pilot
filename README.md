@@ -25,6 +25,22 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 
 Läuft Home Assistant während einer offenen Kachel neu an, wird die Schließzeit wiederhergestellt bzw. sofort geschlossen, wenn sie schon vorbei ist. Klappt das Schließen nicht, gibt es eine Benachrichtigung und alle 5 Minuten einen neuen Versuch.
 
+## Dashboard-Karte
+
+Die Integration bringt eine eigene Karte mit, die automatisch geladen wird (keine Ressource nötig):
+
+```yaml
+type: custom:petlibro-pilot-card
+# device_id: …   # optional, sonst der erste Wet Feeder
+```
+
+Am besten in einer Ansicht vom Typ **Panel**. Die Karte zeigt den Futterautomaten von oben: Der Teller dreht mit, der Deckel öffnet sich, und während die Kachel offen ist, läuft ein Countdown-Ring. Dazu kommen:
+- **Steuerung:** Kachel und Dauer wählen, öffnen oder schließen, weiterdrehen, Ton abspielen
+- **Fütterungsplan:** Mahlzeiten anlegen, ändern und löschen, jede einzeln an/aus
+- **Nächste Fütterung**, **Wochenplan** als Zeitleiste, **Verlauf** mit 7-Tage-Balken und **Gerätestatus**
+
+Dienste für die Zeitpläne (auch für Automationen): `petlibro_pilot.add_schedule`, `update_schedule`, `delete_schedule`, außerdem `play_sound`.
+
 ## Einrichtung
 
 1. HACS → Benutzerdefinierte Repositories → `https://github.com/xchillxx/petlibro-pilot` (Typ *Integration*) → installieren → HA neu starten.

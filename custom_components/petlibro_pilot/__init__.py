@@ -31,12 +31,15 @@ from .const import (
     PLATES,
     SERVICE_CLOSE,
     SERVICE_OPEN,
+    SERVICE_PLAY_SOUND,
     SERVICE_ROTATE,
     STORAGE_VERSION,
 )
 from .coordinator import PetlibroCoordinator
 from .feeder import WetFeeder
+from .frontend import async_register_card, register_websocket
 from .schedule import Schedule
+from .schedule_services import register_schedule_services
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,6 +89,9 @@ def load_schedules(entry: ConfigEntry, feeder_serials: list[str]) -> list[Schedu
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     _register_services(hass)
+    register_schedule_services(hass)
+    register_websocket(hass)
+    await async_register_card(hass)
     return True
 
 
@@ -241,6 +247,13 @@ def _register_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_CLOSE, _close, schema=vol.Schema({vol.Required("device_id"): cv.string})
+    )
+
+    async def _sound(call: ServiceCall) -> None:
+        await _feeder_for_device(hass, call.data["device_id"]).async_feed_audio()
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_PLAY_SOUND, _sound, schema=vol.Schema({vol.Required("device_id"): cv.string})
     )
     hass.services.async_register(
         DOMAIN,

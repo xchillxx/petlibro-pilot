@@ -21,6 +21,7 @@ from .const import (
     CLOSE_RETRY_DELAY_SECONDS,
     DEFAULT_DURATION_MIN,
     DOMAIN,
+    HISTORY_LENGTH,
     EVENT_FEED,
     FEED_ID_TIMEOUT_SECONDS,
     MAX_DURATION_MIN,
@@ -75,6 +76,8 @@ class WetFeeder:
         self.manual_duration = DEFAULT_DURATION_MIN
         self.last_error: str | None = None
         self.busy: str | None = None  # "rotate" / "open" / "close" während einer Aktion
+        # Verlauf der letzten Fütterungen (neueste zuerst)
+        self.history: list[dict[str, Any]] = []
 
     # --- Zustand aus der Cloud -------------------------------------------------
 
@@ -118,6 +121,7 @@ class WetFeeder:
             "schedule_enabled": self.schedule_enabled,
             "manual_plate": self.manual_plate,
             "manual_duration": self.manual_duration,
+            "history": self.history,
         }
 
     async def async_restore(self, saved: dict | None) -> None:
@@ -129,6 +133,8 @@ class WetFeeder:
             self.manual_plate = saved["manual_plate"]
         if isinstance(saved.get("manual_duration"), int):
             self.manual_duration = saved["manual_duration"]
+        if isinstance(saved.get("history"), list):
+            self.history = saved["history"][:HISTORY_LENGTH]
         active = saved.get("active")
         if not active:
             return
@@ -179,11 +185,23 @@ class WetFeeder:
                 )
             except (PetlibroError, HomeAssistantError) as err:
                 self._fail(f"Öffnen Kachel {plate} fehlgeschlagen: {err}", plate, source)
+                self._add_history(
+                    {
+                        "opened_at": dt_util.utcnow().isoformat(),
+                        "plate": plate,
+                        "source": source,
+                        "error": str(err),
+                    }
+                )
                 raise HomeAssistantError(str(err)) from err
             finally:
                 self.busy = None
                 await self.coordinator.async_request_refresh()
                 self._notify()
+
+    async def async_feed_audio(self) -> None:
+        """Lockton am Gerät abspielen."""
+        await self.api.feed_audio(self.serial)
 
     async def async_close(self, source: str = "manual") -> None:
         async with self._lock:
@@ -305,8 +323,23 @@ class WetFeeder:
                 raise HomeAssistantError(f"Schließen fehlgeschlagen: {last_err}")
         finally:
             self.busy = None
+        finished = self.active or {}
         self.active = None
         self.last_error = None
+        if finished.get("opened_at"):
+            opened = dt_util.parse_datetime(finished["opened_at"])
+            closed = dt_util.utcnow()
+            self._add_history(
+                {
+                    "opened_at": finished["opened_at"],
+                    "closed_at": closed.isoformat(),
+                    "plate": plate,
+                    "planned": finished.get("duration"),
+                    "minutes": round((closed - opened).total_seconds() / 60, 1) if opened else None,
+                    "source": finished.get("source"),
+                    "closed_by": source,
+                }
+            )
         self._save_state()
         self._fire("closed", plate, source)
         _LOGGER.info("%s: geschlossen (%s)", self.name, source)
@@ -331,6 +364,9 @@ class WetFeeder:
         if self._close_unsub:
             self._close_unsub()
             self._close_unsub = None
+
+    def _add_history(self, item: dict[str, Any]) -> None:
+        self.history = [item, *self.history][:HISTORY_LENGTH]
 
     def save(self) -> None:
         self._save_state()

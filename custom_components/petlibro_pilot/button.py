@@ -17,7 +17,12 @@ async def async_setup_entry(
 ) -> None:
     entities = []
     for feeder in entry.runtime_data.feeders.values():
-        entities += [OpenButton(feeder, "open"), CloseButton(feeder, "close"), RotateButton(feeder, "rotate")]
+        entities += [
+            OpenButton(feeder, "open"),
+            CloseButton(feeder, "close"),
+            RotateButton(feeder, "rotate"),
+            SoundButton(feeder, "sound"),
+        ]
     async_add_entities(entities)
 
 
@@ -42,3 +47,10 @@ class RotateButton(PetlibroEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.feeder.async_rotate_one()
+
+
+class SoundButton(PetlibroEntity, ButtonEntity):
+    _attr_icon = "mdi:bell-ring-outline"
+
+    async def async_press(self) -> None:
+        await self.feeder.async_feed_audio()

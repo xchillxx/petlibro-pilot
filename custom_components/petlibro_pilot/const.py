@@ -37,9 +37,16 @@ CLOSE_RETRY_DELAY_SECONDS = 10.0
 EVENT_FEED = f"{DOMAIN}_feed"  # data: device_sn, action (opened/closed/failed), plate, source
 
 STORAGE_VERSION = 1
+HISTORY_LENGTH = 30
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 SERVICE_OPEN = "open_plate"
 SERVICE_CLOSE = "close"
 SERVICE_ROTATE = "rotate_to"
+SERVICE_ADD_SCHEDULE = "add_schedule"
+SERVICE_UPDATE_SCHEDULE = "update_schedule"
+SERVICE_DELETE_SCHEDULE = "delete_schedule"
+SERVICE_PLAY_SOUND = "play_sound"
+
+CARD_URL = "/petlibro_pilot/petlibro-pilot-card.js"

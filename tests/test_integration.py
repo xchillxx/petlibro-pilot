@@ -9,7 +9,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -339,3 +339,68 @@ async def test_long_password_is_tried(hass, fake_cloud):
         result["flow_id"], {"email": "a@b.de", "password": "x" * 25}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_schedule_services_and_websocket(hass, fake_cloud, hass_ws_client):
+    entry = await setup_entry(hass)
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, SN)})
+    res = await hass.services.async_call(
+        DOMAIN, "add_schedule",
+        {"device_id": device.id, "name": "Frühstück", "weekdays": ["mon", "tue"], "time": "07:15:00",
+         "plate": 2, "duration": 25, "enabled": False},
+        blocking=True, return_response=True,
+    )
+    await hass.async_block_till_done()
+    sid = res["schedule_id"]
+    assert entry.options["schedules"] == [
+        {"id": sid, "name": "Frühstück", "device_sn": SN, "weekdays": ["mon", "tue"],
+         "time": "07:15", "plate": 2, "duration": 25}
+    ]
+    sw = entity_id(hass, "switch", f"schedule_{sid}")
+    assert hass.states.get(sw).state == "off"
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/devices"})
+    msg = await client.receive_json()
+    dev = msg["result"][0]
+    assert dev["device_id"] == device.id
+    assert dev["entities"]["open"] == entity_id(hass, "button", "open")
+    assert dev["schedules"][0]["entity_id"] == sw
+    assert dev["schedules"][0]["enabled"] is False
+
+    # nur einschalten: keine Optionsänderung, Schalter folgt sofort
+    await hass.services.async_call(DOMAIN, "update_schedule", {"schedule_id": sid, "enabled": True}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(sw).state == "on"
+
+    await hass.services.async_call(
+        DOMAIN, "update_schedule", {"schedule_id": sid, "time": "08:00", "plate": 3}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert entry.options["schedules"][0]["time"] == "08:00"
+    assert entry.options["schedules"][0]["plate"] == 3
+    assert hass.states.get(sw).state == "on"
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "update_schedule", {"schedule_id": "gibtsnicht", "plate": 1}, blocking=True)
+
+    await hass.services.async_call(DOMAIN, "delete_schedule", {"schedule_id": sid}, blocking=True)
+    await hass.async_block_till_done()
+    assert entry.options["schedules"] == []
+    assert hass.states.get(sw) is None or hass.states.get(sw).state == "unavailable"
+
+
+async def test_history_and_sound(hass, fake_cloud):
+    await setup_entry(hass)
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, SN)})
+    await hass.services.async_call(DOMAIN, "open_plate", {"device_id": device.id, "plate": 2, "duration": 3}, blocking=True)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=4))
+    await hass.async_block_till_done()
+    last = hass.states.get(entity_id(hass, "sensor", "last_feeding"))
+    assert last.state not in ("unknown", "unavailable")
+    verlauf = last.attributes["verlauf"]
+    assert verlauf[0]["plate"] == 2 and verlauf[0]["planned"] == 3 and verlauf[0]["source"] == "dienst"
+    assert verlauf[0]["closed_by"] == "timer"
+    await hass.services.async_call("button", "press", {"entity_id": entity_id(hass, "button", "sound")}, blocking=True)
+    await hass.services.async_call(DOMAIN, "play_sound", {"device_id": device.id}, blocking=True)
+    assert fake_cloud.calls[-2:] == [("sound", SN), ("sound", SN)]
