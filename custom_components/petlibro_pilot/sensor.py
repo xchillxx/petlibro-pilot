@@ -81,6 +81,7 @@ class StatusSensor(PetlibroEntity, SensorEntity):
             "schliesst_um": active.get("close_at"),
             "letzter_fehler": self.feeder.last_error,
             "geraet_status": self.feeder.real.get("runningState"),
+            "gefressen_s": self.feeder.active_eaten_seconds,
         }
 
 
@@ -168,7 +169,10 @@ class EatingTodaySensor(PetlibroEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"mahlzeiten_heute": self.feeder.eating_count_today}
+        return {
+            "mahlzeiten_heute": self.feeder.eating_count_today,
+            "besuche": self.feeder.eating_visits_today[:30],
+        }
 
 
 class BatterySensor(PetlibroEntity, SensorEntity):

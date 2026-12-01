@@ -174,7 +174,7 @@ class PetlibroApi:
         """Tagesstatistik (bei anderen Feedern u. a. Fresszeit `petEatingTime`)."""
         return await self.request("/device/data/grainStatus", {"id": serial, "deviceSn": serial})
 
-    async def work_records(self, serial: str, start_ms: int, end_ms: int, size: int = 50) -> Any:
+    async def work_records(self, serial: str, start_ms: int, end_ms: int, size: int = 100) -> Any:
         """Arbeitsprotokoll des Geräts (Öffnen, Schließen, Fressen …)."""
         return await self.request(
             "/device/workRecord/list",

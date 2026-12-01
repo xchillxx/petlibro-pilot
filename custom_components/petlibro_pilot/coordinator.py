@@ -39,6 +39,9 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self.poll_count = 0
         self._extra: dict[str, dict[str, Any]] = {}
         self._extra_at: dict[str, float] = {}
+        self._work: dict[str, Any] = {}
+        # Ob das Arbeitsprotokoll beim letzten Abruf geladen werden konnte
+        self.work_ok: dict[str, bool] = {}
 
     async def _async_update_data(self) -> dict[str, dict]:
         try:
@@ -55,7 +58,14 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 real = await self.api.real_info(serial)
                 plan = await self.api.wet_plan(serial)
                 extra = await self._fetch_extra(serial)
-                result[serial] = {"device": device, "real": real, "plan": plan, "extra": extra}
+                work = await self._fetch_work(serial)
+                result[serial] = {
+                    "device": device,
+                    "real": real,
+                    "plan": plan,
+                    "extra": extra,
+                    "work": work,
+                }
             self.other_devices = others
             self.poll_count += 1
             return result
@@ -70,11 +80,8 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         if last is not None and now - last < EXTRA_INTERVAL.total_seconds():
             return self._extra.get(serial, {})
         self._extra_at[serial] = now
-        end = int(time.time() * 1000)
-        start = end - int(timedelta(days=2).total_seconds() * 1000)
         calls = {
             "grain": lambda: self.api.grain_status(serial),
-            "work": lambda: self.api.work_records(serial, start, end),
             "events": lambda: self.api.device_events(serial),
         }
         extra: dict[str, Any] = {"errors": {}}
@@ -88,6 +95,20 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 _LOGGER.debug("%s: Zusatzdaten %s nicht verfügbar: %s", serial, key, err)
         self._extra[serial] = extra
         return extra
+
+    async def _fetch_work(self, serial: str) -> Any:
+        """Arbeitsprotokoll der letzten 2 Tage (bei jedem Abruf, für den Deckelzustand)."""
+        end = int(time.time() * 1000)
+        start = end - int(timedelta(days=2).total_seconds() * 1000)
+        try:
+            self._work[serial] = await self.api.work_records(serial, start, end)
+            self.work_ok[serial] = True
+        except PetlibroAuthError:
+            raise
+        except PetlibroError as err:
+            self.work_ok[serial] = False
+            _LOGGER.debug("%s: Arbeitsprotokoll nicht verfügbar: %s", serial, err)
+        return self._work.get(serial, [])
 
     def update_real(self, serial: str, real: dict) -> None:
         if self.data and serial in self.data:

@@ -68,3 +68,14 @@ def test_next_feeding_respects_enabled():
 
 def test_describe_german():
     assert make().describe() == "Früh: Mo, Mi 07:30 · Kachel 2 · 45 min"
+
+
+def test_parse_seconds():
+    from custom_components.petlibro_pilot.records import parse_seconds
+
+    assert parse_seconds("01m05s") == 65
+    assert parse_seconds("60s") == 60
+    assert parse_seconds("05s") == 5
+    assert parse_seconds("1h02m") == 3720
+    assert parse_seconds(42) == 42
+    assert parse_seconds("abc") is None

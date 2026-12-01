@@ -88,6 +88,7 @@ def describe_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
                     "external": bool((feeder.active or {}).get("external")),
                     "eating_today_min": feeder.eating_today_min,
                     "eating_count_today": feeder.eating_count_today,
+                    "active_eaten_s": feeder.active_eaten_seconds,
                     "manual_plate": feeder.manual_plate,
                     "manual_duration": feeder.manual_duration,
                 }

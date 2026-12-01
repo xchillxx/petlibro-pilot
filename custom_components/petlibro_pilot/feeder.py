@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, timedelta
 import logging
 import time
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 from homeassistant.components import persistent_notification
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -16,6 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
+from . import records as records_mod
 from .api import PetlibroApi, PetlibroError
 from .const import (
     CLOSE_RETRIES,
@@ -52,6 +52,14 @@ EATING_TIME_KEYS = ("petEatingTime", "todayEatingTime", "eatingTime", "todayPetE
 EATING_COUNT_KEYS = ("todayEatingTimes", "eatingTimes", "todayEatingCount")
 
 
+# Radar meldet einen Fressbesuch beim Weggehen – kurz nach dem Schließen noch mitzählen.
+EATING_AFTER_CLOSE = timedelta(minutes=3)
+
+
+def _source_for(event_type: str) -> str:
+    return "petlibro_plan" if "PLAN" in event_type.upper() else "petlibro_app"
+
+
 def describe_source(source: str | None) -> str | None:
     """Klartext, warum der Deckel offen ist bzw. war."""
     if not source:
@@ -62,7 +70,8 @@ def describe_source(source: str | None) -> str | None:
         detail = source.split(":", 1)[1] if ":" in source else ""
         return f"Plan in der Petlibro-App {detail}".strip()
     return {
-        "petlibro_app": "Petlibro-App (Jetzt füttern)",
+        "petlibro_app": "Petlibro-App / Gerät",
+        "auto_4h": "Gerät (nach 4 h automatisch)",
         "knopf": "Home Assistant",
         "karte": "Home Assistant",
         "manual": "Home Assistant",
@@ -124,6 +133,8 @@ class WetFeeder:
         self._cloud_missing = 0
         # Bereits beendete Fütterungen (IDs), damit Nachzügler der Cloud nicht neu zählen
         self._finished_ids: list[Any] = []
+        # Bis hierhin sind Deckel-Ereignisse des Protokolls bereits verarbeitet
+        self._handled_until: datetime | None = None
 
     # --- Zustand aus der Cloud -------------------------------------------------
 
@@ -166,70 +177,44 @@ class WetFeeder:
     def open_reason(self) -> str | None:
         return describe_source((self.active or {}).get("source"))
 
-    # --- Was die Cloud über offene Fütterungen weiß ----------------------------
-
-    def _device_tz(self) -> tzinfo:
-        name = self.real.get("timezone") or self.device.get("timezone")
-        if name:
-            try:
-                return ZoneInfo(name)
-            except (KeyError, ValueError):
-                pass
-        return dt_util.get_default_time_zone()
+    # --- Was die Cloud über den Deckel weiß ------------------------------------
 
     @property
     def cloud_feed_id(self) -> int | None:
-        """ID einer laufenden manuellen Fütterung (auch aus der Petlibro-App)."""
+        """ID einer laufenden manuellen Fütterung, falls die Cloud eine meldet."""
         feed_id = self.plan.get("manualFeedId")
         return feed_id if is_valid_feed_id(feed_id) else None
 
-    def running_plan_entry(self, now: datetime | None = None) -> dict[str, Any] | None:
-        """Eintrag des Petlibro-App-Plans, dessen Zeitfenster gerade läuft."""
-        if self.plan.get("allCancelState"):
-            return None
-        now = now or dt_util.utcnow()
-        tz = self._device_tz()
-        for entry in self.plan.get("plan") or []:
-            if not isinstance(entry, dict) or entry.get("cancelState"):
-                continue
-            start = _plan_time(entry.get("tempExecutionStartTime") or entry.get("executionStartTime"), tz)
-            end = _plan_time(entry.get("tempExecutionEndTime") or entry.get("executionEndTime"), tz)
-            if start and end and start <= now < end:
-                return {**entry, "_start": start, "_end": end}
-        return None
+    @property
+    def records(self) -> list[dict[str, Any]]:
+        work = (self.coordinator.data or {}).get(self.serial, {}).get("work")
+        return records_mod.flatten(work)
 
-    def cloud_open_info(self) -> dict[str, Any] | None:
-        """Offene Fütterung laut Cloud – egal, wer sie gestartet hat."""
-        feed_id = self.cloud_feed_id
-        if feed_id is not None:
-            return {"feed_id": feed_id, "plate": self.plate_position, "source": "petlibro_app"}
-        entry = self.running_plan_entry()
-        if entry is not None:
-            start, end = entry["_start"], entry["_end"]
-            tz = self._device_tz()
+    @property
+    def records_ok(self) -> bool:
+        return self.coordinator.work_ok.get(self.serial, False)
 
-            def local(value: datetime) -> datetime:
-                return value.astimezone(tz)
-
-            return {
-                "feed_id": entry.get("id"),
-                "plate": entry.get("plate") if entry.get("plate") in PLATES else self.plate_position,
-                "source": f"petlibro_plan:{local(start):%H:%M}–{local(end):%H:%M}",
-                "opened_at": start.isoformat(),
-                "close_at": end.isoformat(),
-            }
-        return None
+    def eaten_seconds(self, start: datetime, end: datetime | None) -> int:
+        return records_mod.eaten_between(
+            records_mod.eating_visits(self.records),
+            start,
+            end + EATING_AFTER_CLOSE if end else None,
+        )
 
     @property
     def eating_today_min(self) -> float | None:
-        """Fresszeit heute in Minuten, sofern die Cloud sie meldet."""
+        """Fresszeit heute in Minuten laut Petlibro (wie in der App)."""
         grain = self.extra.get("grain")
         if isinstance(grain, dict):
             for key in EATING_TIME_KEYS:
                 value = grain.get(key)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     return round(value / 60, 1)
-        return None
+        visits = records_mod.eating_visits(self.records)
+        if not visits:
+            return None
+        midnight = dt_util.start_of_local_day()
+        return round(sum(s for at, s in visits if at >= midnight) / 60, 1)
 
     @property
     def eating_count_today(self) -> int | None:
@@ -241,45 +226,68 @@ class WetFeeder:
                     return value
         return None
 
+    @property
+    def eating_visits_today(self) -> list[dict[str, Any]]:
+        midnight = dt_util.start_of_local_day()
+        return [
+            {"um": at.isoformat(), "sekunden": s}
+            for at, s in records_mod.eating_visits(self.records)
+            if at >= midnight
+        ]
+
+    @property
+    def active_eaten_seconds(self) -> int | None:
+        if not self.active or not self.active.get("opened_at"):
+            return None
+        opened = dt_util.parse_datetime(self.active["opened_at"])
+        return self.eaten_seconds(opened, None) if opened else None
+
     @callback
     def handle_cloud_update(self) -> None:
-        """Nach jedem Cloud-Abruf: fremde Öffnungen/Schließungen übernehmen."""
+        """Nach jedem Cloud-Abruf: Öffnen/Schließen von außen übernehmen."""
         poll = self.coordinator.poll_count
         if poll == self._seen_poll or not self.coordinator.last_update_success:
             return
         self._seen_poll = poll
         self._log_cloud()
+        self._update_history_eaten()
         if self.busy or self._lock.locked():
             return
-        info = self.cloud_open_info()
-        now = dt_util.utcnow()
+        door = records_mod.latest_door_event(self.records) if self.records_ok else None
         if self.active is None:
-            if info is not None and info.get("feed_id") not in self._finished_ids:
-                self._adopt_external(info, now)
+            if door and door.kind == records_mod.OPEN and self._is_new(door.at):
+                self._adopt_external(
+                    {"opened_at": door.at.isoformat(), "source": _source_for(door.event_type)}
+                )
+            elif not self.records_ok and self.cloud_feed_id is not None:
+                if self.cloud_feed_id not in self._finished_ids:
+                    self._adopt_external({"feed_id": self.cloud_feed_id, "source": "petlibro_app"})
             return
-        if info is not None:
+        opened = dt_util.parse_datetime(self.active.get("opened_at") or "")
+        if door is not None:
+            if door.kind == records_mod.CLOSED and opened and door.at > opened + timedelta(seconds=20):
+                self._finish_external(door.at, "auto_4h" if door.auto else "extern")
+            return
+        if self.records_ok or not self.active.get("external"):
+            return
+        # Ohne Protokoll: externe Öffnung über die Feed-ID verfolgen
+        if self.cloud_feed_id is not None:
             self._cloud_missing = 0
-            if self.active.get("external") and info.get("close_at"):
-                self.active["close_at"] = info["close_at"]
             return
-        if not self.active.get("external"):
-            # Eigene Öffnung: nur als fremd geschlossen werten, wenn die Cloud für
-            # diese Öffnung eine echte ID gemeldet hatte und sie jetzt weg ist.
-            opened = dt_util.parse_datetime(self.active.get("opened_at") or "")
-            if not is_valid_feed_id(self.active.get("feed_id")):
-                return
-            if opened and now - opened < timedelta(minutes=2):
-                return
         self._cloud_missing += 1
         if self._cloud_missing >= EXTERNAL_CLOSE_CONFIRM_POLLS:
-            self._finish_external(now)
+            self._finish_external(dt_util.utcnow(), "extern")
 
-    def _adopt_external(self, info: dict[str, Any], now: datetime) -> None:
+    def _is_new(self, at: datetime) -> bool:
+        """Öffnung nach dem letzten von HA verarbeiteten Schließen?"""
+        return self._handled_until is None or at > self._handled_until
+
+    def _adopt_external(self, info: dict[str, Any]) -> None:
         self.active = {
-            "plate": info.get("plate"),
+            "plate": self.plate_position,
             "feed_id": info.get("feed_id"),
-            "opened_at": info.get("opened_at") or now.isoformat(),
-            "close_at": info.get("close_at"),
+            "opened_at": info.get("opened_at") or dt_util.utcnow().isoformat(),
+            "close_at": None,
             "duration": None,
             "source": info["source"],
             "external": True,
@@ -288,33 +296,55 @@ class WetFeeder:
         self.last_error = None
         _LOGGER.info("%s: offen laut Cloud (%s)", self.name, describe_source(info["source"]))
         self._save_state()
-        self._fire("opened", info.get("plate"), info["source"])
+        self._fire("opened", self.active["plate"], info["source"])
 
     def _remember_finished(self, feed_id: Any) -> None:
         if feed_id is not None and feed_id != NO_FEED_ID:
             self._finished_ids = [feed_id, *self._finished_ids][:10]
 
-    def _finish_external(self, now: datetime) -> None:
+    def _finish_external(self, closed: datetime, closed_by: str) -> None:
         self._cancel_close_timer()
         finished = self.active or {}
         self._remember_finished(finished.get("feed_id"))
+        self._handled_until = max(closed, dt_util.utcnow())
         self.active = None
         self._cloud_missing = 0
         opened = dt_util.parse_datetime(finished.get("opened_at") or "")
         self._add_history(
             {
                 "opened_at": finished.get("opened_at"),
-                "closed_at": now.isoformat(),
+                "closed_at": closed.isoformat(),
                 "plate": finished.get("plate"),
                 "planned": finished.get("duration"),
-                "minutes": round((now - opened).total_seconds() / 60, 1) if opened else None,
+                "minutes": round((closed - opened).total_seconds() / 60, 1) if opened else None,
                 "source": finished.get("source"),
-                "closed_by": "extern",
+                "closed_by": closed_by,
+                "eaten_s": self.eaten_seconds(opened, closed) if opened else None,
             }
         )
-        _LOGGER.info("%s: außerhalb von HA geschlossen", self.name)
+        _LOGGER.info("%s: außerhalb von HA geschlossen (%s)", self.name, closed_by)
         self._save_state()
-        self._fire("closed", finished.get("plate"), "extern")
+        self._fire("closed", finished.get("plate"), closed_by)
+
+    def _update_history_eaten(self) -> None:
+        """Fresszeit je Mahlzeit nachtragen, solange das Protokoll sie enthält."""
+        records = self.records
+        if not records:
+            return
+        oldest = records_mod.record_time(records[-1])
+        visits = records_mod.eating_visits(records)
+        changed = False
+        for item in self.history:
+            opened = dt_util.parse_datetime(item.get("opened_at") or "")
+            closed = dt_util.parse_datetime(item.get("closed_at") or "")
+            if item.get("error") or not opened or not closed or opened < oldest:
+                continue
+            eaten = records_mod.eaten_between(visits, opened, closed + EATING_AFTER_CLOSE)
+            if item.get("eaten_s") != eaten:
+                item["eaten_s"] = eaten
+                changed = True
+        if changed:
+            self._save_state()
 
     def _log_cloud(self) -> None:
         real, plan, extra = self.real, self.plan, self.extra
@@ -572,6 +602,7 @@ class WetFeeder:
         self.active = None
         self.last_error = None
         self._cloud_missing = 0
+        self._handled_until = dt_util.utcnow()
         if finished.get("opened_at"):
             opened = dt_util.parse_datetime(finished["opened_at"])
             closed = dt_util.utcnow()
@@ -641,13 +672,3 @@ class WetFeeder:
     def _notify(self) -> None:
         self.coordinator.async_update_listeners()
 
-
-def _plan_time(value: Any, tz: tzinfo) -> datetime | None:
-    """„2026-11-26 06:00“ in Gerätezeit → UTC."""
-    if not isinstance(value, str):
-        return None
-    try:
-        local = datetime.strptime(value.strip()[:16], "%Y-%m-%d %H:%M")
-    except ValueError:
-        return None
-    return local.replace(tzinfo=tz).astimezone(dt_util.UTC)

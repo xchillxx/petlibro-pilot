@@ -1,5 +1,7 @@
 """Simulierte Petlibro-Cloud für Tests."""
 
+import json
+
 
 class FakeCloud:
     def __init__(self):
@@ -15,6 +17,8 @@ class FakeCloud:
         self.plan_entries = []
         self.grain = {}
         self.running = "IDLE"
+        self.records = []  # Arbeitsprotokoll, beliebige Reihenfolge
+        self.work_error = False
         self.devices = [
             {"deviceSn": "AF0001", "productName": "Polar Wet Food Feeder",
              "productIdentifier": "PLAF109", "name": "Katzen-Bar", "online": True,
@@ -22,6 +26,25 @@ class FakeCloud:
             {"deviceSn": "WF0002", "productName": "Dockstream Smart Fountain",
              "productIdentifier": "PLWF105", "name": "Brunnen"},
         ]
+
+    def record(self, event_type, kind="WET_GRAIN_EVENT", at=None, params="{}"):
+        from homeassistant.util import dt as dt_util
+        at = at or dt_util.utcnow()
+        self.records.append({"type": kind, "eventType": event_type,
+                             "recordTime": int(at.timestamp() * 1000), "params": params})
+
+    def door_open(self, at=None):
+        self.record("DEVICE_MANUAL_GRAIN_OPEN_DOOR_EVENT", at=at)
+
+    def door_closed(self, at=None, auto=False):
+        if auto:
+            self.record("MANUAL_FEEDING_AUTO_SUCCESS", at=at)
+        else:
+            self.record("MANUAL_FEEDING_SUCCESS", kind="GRAIN_OUTPUT_SUCCESS", at=at)
+
+    def ate(self, seconds_text, at=None):
+        self.record("PET_DETECT_LEAVE_EVENT", kind="DETECTION_EVENT", at=at,
+                    params=json.dumps({"seconds": seconds_text}))
 
 
 CLOUD = FakeCloud()
@@ -65,8 +88,11 @@ class FakeApi:
     async def grain_status(self, serial):
         return CLOUD.grain
 
-    async def work_records(self, serial, start_ms, end_ms, size=50):
-        return []
+    async def work_records(self, serial, start_ms, end_ms, size=100):
+        from custom_components.petlibro_pilot.api import PetlibroError
+        if CLOUD.work_error:
+            raise PetlibroError("kaputt")
+        return [{"recordTime": "2026/12/01", "workRecords": list(CLOUD.records)}]
 
     async def device_events(self, serial):
         from custom_components.petlibro_pilot.api import PetlibroError
@@ -76,6 +102,7 @@ class FakeApi:
         CLOUD.calls.append(("open", CLOUD.position))
         CLOUD.feed_id = CLOUD.next_feed_id
         CLOUD.next_feed_id += 1
+        CLOUD.door_open()
         return None
 
     async def stop_feed_now(self, serial, feed_id):
@@ -83,9 +110,11 @@ class FakeApi:
         if CLOUD.fail_stop > 0:
             CLOUD.fail_stop -= 1
             raise PetlibroError("kaputt")
-        assert feed_id == CLOUD.feed_id
+        # Wie die echte Cloud: ohne laufende ID schließt auch der Platzhalter.
+        assert feed_id == (CLOUD.feed_id if CLOUD.feed_id is not None else 666666666)
         CLOUD.calls.append(("close", feed_id))
         CLOUD.feed_id = None
+        CLOUD.door_closed()
 
     async def rotate_one(self, serial):
         CLOUD.calls.append(("rotate", CLOUD.position))

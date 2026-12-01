@@ -14,7 +14,7 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 | `switch` Zeitpläne aktiv | alle Zeitpläne des Geräts an/aus |
 | `switch` Zeitplan *Name* | jeder Zeitplan einzeln an/aus |
 | `sensor` Status | geschlossen / dreht / öffnet / offen / schließt / fehler – mit Attribut `grund` (wer geöffnet hat) |
-| `sensor` Fresszeit heute | Minuten laut Petlibro-Cloud (sofern das Gerät sie meldet) |
+| `sensor` Fresszeit heute | Minuten laut Petlibro-Cloud, Attribut `besuche` (Uhrzeit, Sekunden) |
 | `sensor` Aktuelle Kachel, Nächste Fütterung, Schließt um, Akku, WLAN | Anzeige |
 | `binary_sensor` Deckel offen, Online, Deckel blockiert | Anzeige |
 
@@ -24,7 +24,9 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 
 **Ereignis** `petlibro_pilot_feed` mit `action` = `opened` / `closed` / `failed` – z. B. für Push-Mitteilungen.
 
-**Öffnungen von außen:** Öffnet jemand den Deckel in der Petlibro-App („Jetzt füttern“) oder läuft ein Plan aus der App, zeigt Petlibro Pilot das nach dem nächsten Abruf (spätestens 1 Minute) als „offen“ an, mit Grund und Uhrzeit. „Schließen“ funktioniert dann auch aus HA. Wird in der App geschlossen, übernimmt HA das ebenfalls.
+**Öffnungen von außen:** Petlibro Pilot liest jede Minute das Arbeitsprotokoll des Geräts aus der Cloud. Öffnet jemand den Deckel in der Petlibro-App oder am Gerät, zeigt HA das als „offen“ an, mit Uhrzeit und Grund. „Schließen“ funktioniert dann auch aus HA. Wird in der App geschlossen oder schließt das Gerät nach 4 Stunden selbst, übernimmt HA das ebenfalls.
+
+**Fresszeit:** Das Radar des Geräts meldet jeden Fressbesuch mit Dauer. Petlibro Pilot zeigt die Fresszeit heute (wie in der App) und ordnet sie jeder Mahlzeit im Verlauf zu.
 
 Läuft Home Assistant während einer offenen Kachel neu an, wird die Schließzeit wiederhergestellt bzw. sofort geschlossen, wenn sie schon vorbei ist. Klappt das Schließen nicht, gibt es eine Benachrichtigung und alle 5 Minuten einen neuen Versuch.
 
