@@ -44,7 +44,8 @@ COMMANDS = {
 LITTER_STATUS = ["bereit", "arbeitet", "angehalten", "offline"]
 
 # Wörter in eventType, die einen Toilettengang kennzeichnen
-_VISIT_WORDS = ("TOILET", "EXCRETION", "PET_LEAVE", "PET_USE", "PET_DETECT_LEAVE", "USE_TOILET")
+# Luma (12/2026): POTTY_RECORD / PET_POTTY_RECORD_EVENT, params {petName, seconds}
+_VISIT_WORDS = ("POTTY", "TOILET", "EXCRETION", "PET_LEAVE", "PET_USE", "PET_DETECT_LEAVE")
 _CLEAN_WORDS = ("CLEAN",)
 
 
@@ -79,8 +80,12 @@ def _number(value: Any) -> float | None:
 
 
 def is_visit(record: dict[str, Any]) -> bool:
-    event = str(record.get("eventType") or "").upper()
+    event = f"{record.get('eventType') or ''} {record.get('type') or ''}".upper()
     return any(word in event for word in _VISIT_WORDS)
+
+
+def is_air(record: dict[str, Any]) -> bool:
+    return "AIR_PURIF" in str(record.get("eventType") or "").upper()
 
 
 def is_clean(record: dict[str, Any]) -> bool:
@@ -106,6 +111,7 @@ def describe_visit(record: dict[str, Any]) -> dict[str, Any]:
         "um": records_mod.record_time(record).isoformat(),
         "sekunden": seconds,
         "gewicht": weight,
+        "katze": params.get("petName"),
         "text": record.get("content"),
         "typ": record.get("eventType"),
     }
@@ -277,7 +283,13 @@ class LitterBox:
                 "um": records_mod.record_time(r).isoformat(),
                 "typ": r.get("eventType"),
                 "text": r.get("content"),
-                "art": "besuch" if is_visit(r) else "reinigung" if is_clean(r) else "sonst",
+                "art": "besuch"
+                if is_visit(r)
+                else "reinigung"
+                if is_clean(r)
+                else "luft"
+                if is_air(r)
+                else "sonst",
             }
             for r in self.records[:40]
         ]

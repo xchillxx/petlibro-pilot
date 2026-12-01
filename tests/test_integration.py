@@ -632,9 +632,13 @@ async def test_litter_visits_and_websocket(hass, fake_cloud, hass_ws_client):
     assert last.attributes["sekunden"] == 80
     assert last.attributes["gewicht"] == 4.8
     assert hass.states.get(litter_id(hass, "sensor", "litter_last_clean")).state != "unknown"
-    fake_cloud.litter_records.append(rec("PET_TOILET_EVENT", 1, '{"seconds":"45s"}', "neu"))
+    fake_cloud.litter_records.append(
+        rec("PET_POTTY_RECORD_EVENT", 1,
+            '{"petName":"Yoshii","seconds":"45s","deviceName":"Luma"}', "neu", kind="POTTY_RECORD")
+    )
     await _poll(hass, entry)
     assert events[-1]["action"] == "visit" and events[-1]["sekunden"] == 45
+    assert events[-1]["katze"] == "Yoshii"
     client = await hass_ws_client(hass)
     await client.send_json({"id": 1, "type": "petlibro_pilot/litter_boxes"})
     msg = await client.receive_json()

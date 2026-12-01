@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für das Katzenklo (Luma Smart Litter Box), Healthmirror-Stil. */
 
-const LITTER_CARD_VERSION = "0.4.0";
+const LITTER_CARD_VERSION = "0.4.1";
 
 const LSTATUS = {
   bereit: { label: "Bereit", color: "#3DED9E" },
@@ -201,7 +201,7 @@ const LITTER_STYLE = `
 .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
 `;
 
-const KIND_COLOR = { besuch: "#4FDBF5", reinigung: "#B2F259", sonst: "rgba(255,255,255,.45)" };
+const KIND_COLOR = { besuch: "#4FDBF5", reinigung: "#B2F259", luft: "#9970FF", sonst: "rgba(255,255,255,.45)" };
 
 class PetlibroLitterCard extends HTMLElement {
   constructor() {
@@ -411,7 +411,7 @@ class PetlibroLitterCard extends HTMLElement {
         <div class="tile"><div class="v">${last ? lhm(last) : "–"}</div><div class="u">${last ? lesc(lago(Date.now() - last.getTime())) : "letzter Besuch"}</div></div>
         <div class="tile"><div class="v">${avg != null ? lsec(avg) : "–"}</div><div class="u">Ø Dauer</div></div>
       </div>
-      ${m.lastVisitAttr.gewicht ? `<div class="tiny" style="margin-top:10px">Gewicht zuletzt: ${m.lastVisitAttr.gewicht}</div>` : ""}`;
+      ${m.lastVisitAttr.katze || m.lastVisitAttr.sekunden != null ? `<div class="tiny" style="margin-top:10px">Zuletzt: ${lesc(m.lastVisitAttr.katze || "Katze")}${m.lastVisitAttr.sekunden != null ? ` · ${lsec(m.lastVisitAttr.sekunden)}` : ""}${m.lastVisitAttr.gewicht ? ` · ${m.lastVisitAttr.gewicht} kg` : ""}</div>` : ""}`;
   }
 
   _day(m) {
@@ -421,7 +421,7 @@ class PetlibroLitterCard extends HTMLElement {
       start.setDate(start.getDate() - offset);
       const end = start.getTime() + 86400000;
       const marks = m.timeline
-        .filter((t) => t.art !== "sonst")
+        .filter((t) => t.art === "besuch" || t.art === "reinigung")
         .map((t) => ({ ...t, at: new Date(t.um).getTime() }))
         .filter((t) => t.at >= start.getTime() && t.at < end)
         .map((t) => `<i title="${lhm(new Date(t.at))} ${lesc(t.text || "")}" style="left:${((t.at - start.getTime()) / 86400000) * 100}%;background:${KIND_COLOR[t.art]};box-shadow:0 0 8px ${KIND_COLOR[t.art]}"></i>`)
