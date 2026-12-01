@@ -404,3 +404,119 @@ async def test_history_and_sound(hass, fake_cloud):
     await hass.services.async_call("button", "press", {"entity_id": entity_id(hass, "button", "sound")}, blocking=True)
     await hass.services.async_call(DOMAIN, "play_sound", {"device_id": device.id}, blocking=True)
     assert fake_cloud.calls[-2:] == [("sound", SN), ("sound", SN)]
+
+
+async def _poll(hass, entry):
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_open_from_petlibro_app_is_adopted_and_closed(hass, fake_cloud):
+    entry = await setup_entry(hass)
+    status_id = entity_id(hass, "sensor", "status")
+    # Jemand öffnet in der Petlibro-App: die Cloud meldet eine echte Feed-ID.
+    fake_cloud.feed_id = 900
+    fake_cloud.position = 2
+    await _poll(hass, entry)
+    state = hass.states.get(status_id)
+    assert state.state == "offen"
+    assert state.attributes["von_aussen"] is True
+    assert state.attributes["grund"] == "Petlibro-App (Jetzt füttern)"
+    assert state.attributes["kachel"] == 2
+    assert hass.states.get(entity_id(hass, "binary_sensor", "open_state")).state == "on"
+    # In der App geschlossen: erst nach zwei Abrufen ohne Meldung als zu werten.
+    fake_cloud.feed_id = None
+    await _poll(hass, entry)
+    assert hass.states.get(status_id).state == "offen"
+    await _poll(hass, entry)
+    assert hass.states.get(status_id).state == "geschlossen"
+    item = entry.runtime_data.feeders[SN].history[0]
+    assert item["closed_by"] == "extern"
+    assert item["source"] == "petlibro_app"
+    assert item["plate"] == 2
+
+
+async def test_close_button_closes_app_opening(hass, fake_cloud):
+    entry = await setup_entry(hass)
+    fake_cloud.feed_id = 901
+    await _poll(hass, entry)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id(hass, "button", "close")}, blocking=True
+    )
+    assert ("close", 901) in fake_cloud.calls
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "geschlossen"
+
+
+async def test_own_open_closed_in_app(hass, fake_cloud, freezer):
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    assert feeder.active["feed_id"] == 500
+    fake_cloud.feed_id = None  # in der App zugemacht
+    await _poll(hass, entry)
+    await _poll(hass, entry)
+    assert feeder.is_open  # erst nach der Schonfrist werten
+    freezer.tick(timedelta(minutes=3))
+    await _poll(hass, entry)
+    assert feeder.is_open
+    await _poll(hass, entry)
+    assert not feeder.is_open
+    assert feeder.history[0]["closed_by"] == "extern"
+    assert feeder.history[0]["planned"] == 30
+
+
+async def test_running_petlibro_plan_is_shown(hass, fake_cloud, freezer):
+    freezer.move_to("2026-12-01 05:10:00+00:00")  # 06:10 in Berlin
+    entry = await setup_entry(hass)
+    fake_cloud.plan_entries = [
+        {"id": 77, "plate": 3, "executionStartTime": "2026-12-01 06:00",
+         "executionEndTime": "2026-12-01 08:00", "state": 1, "cancelState": False},
+        {"id": 78, "plate": 1, "executionStartTime": "2026-12-01 13:00",
+         "executionEndTime": "2026-12-01 15:00", "state": 0, "cancelState": False},
+    ]
+    await _poll(hass, entry)
+    state = hass.states.get(entity_id(hass, "sensor", "status"))
+    assert state.state == "offen"
+    assert state.attributes["kachel"] == 3
+    assert state.attributes["grund"] == "Plan in der Petlibro-App 06:00–08:00"
+    close_at = hass.states.get(entity_id(hass, "sensor", "close_at")).state
+    assert dt_util.parse_datetime(close_at) == dt_util.parse_datetime("2026-12-01T07:00:00+00:00")
+
+
+async def test_restore_keeps_external_open(hass, fake_cloud, hass_storage):
+    fake_cloud.feed_id = 902
+    stored = {SN: {"active": {"plate": 1, "feed_id": 902, "opened_at": "2026-01-01T00:00:00+00:00",
+                              "close_at": None, "source": "petlibro_app", "external": True}}}
+    await setup_entry(hass, stored=stored, hass_storage=hass_storage)
+    assert not [c for c in fake_cloud.calls if c[0] == "close"]
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "offen"
+
+
+async def test_eating_time_and_cloud_log(hass, fake_cloud):
+    fake_cloud.grain = {"petEatingTime": 330, "todayEatingTimes": 2}
+    entry = await setup_entry(hass)
+    state = hass.states.get(entity_id(hass, "sensor", "eating_today"))
+    assert state.state == "5.5"
+    assert state.attributes["mahlzeiten_heute"] == 2
+    feeder = entry.runtime_data.feeders[SN]
+    assert feeder.cloud_log and feeder.cloud_log[0]["grain"]["petEatingTime"] == 330
+    errors = entry.runtime_data.coordinator.data[SN]["extra"]["errors"]
+    assert "events" in errors
+
+
+async def test_closed_plan_window_is_not_readopted(hass, fake_cloud, freezer):
+    freezer.move_to("2026-12-01 05:10:00+00:00")
+    entry = await setup_entry(hass)
+    fake_cloud.plan_entries = [
+        {"id": 77, "plate": 3, "executionStartTime": "2026-12-01 06:00",
+         "executionEndTime": "2026-12-01 08:00", "state": 1, "cancelState": False},
+    ]
+    fake_cloud.feed_id = 77  # stopFeedNow der Attrappe erwartet diese ID
+    await _poll(hass, entry)
+    feeder = entry.runtime_data.feeders[SN]
+    assert feeder.is_open
+    await feeder.async_close(source="knopf")
+    await _poll(hass, entry)
+    await _poll(hass, entry)
+    assert not feeder.is_open
+    assert len(feeder.history) == 1

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
+import time
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -10,14 +13,18 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import PetlibroApi, PetlibroAuthError, PetlibroError
-from .const import DOMAIN, UPDATE_INTERVAL
+from .const import DOMAIN, EXTRA_INTERVAL, UPDATE_INTERVAL
 from .feeder import is_wet_feeder
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
-    """data = {serial: {"device": {...}, "real": {...}, "plan": {...}}} – nur Wet Feeder."""
+    """data = {serial: {"device", "real", "plan", "extra"}} – nur Wet Feeder.
+
+    `extra` (Fressstatistik, Arbeitsprotokoll, Ereignisse) wird nur alle paar Minuten
+    geholt; Fehler dort stören den normalen Abruf nicht.
+    """
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, api: PetlibroApi) -> None:
         super().__init__(
@@ -29,6 +36,9 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         )
         self.api = api
         self.other_devices: list[dict] = []
+        self.poll_count = 0
+        self._extra: dict[str, dict[str, Any]] = {}
+        self._extra_at: dict[str, float] = {}
 
     async def _async_update_data(self) -> dict[str, dict]:
         try:
@@ -44,13 +54,40 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                     continue
                 real = await self.api.real_info(serial)
                 plan = await self.api.wet_plan(serial)
-                result[serial] = {"device": device, "real": real, "plan": plan}
+                extra = await self._fetch_extra(serial)
+                result[serial] = {"device": device, "real": real, "plan": plan, "extra": extra}
             self.other_devices = others
+            self.poll_count += 1
             return result
         except PetlibroAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except PetlibroError as err:
             raise UpdateFailed(str(err)) from err
+
+    async def _fetch_extra(self, serial: str) -> dict[str, Any]:
+        now = time.monotonic()
+        last = self._extra_at.get(serial)
+        if last is not None and now - last < EXTRA_INTERVAL.total_seconds():
+            return self._extra.get(serial, {})
+        self._extra_at[serial] = now
+        end = int(time.time() * 1000)
+        start = end - int(timedelta(days=2).total_seconds() * 1000)
+        calls = {
+            "grain": lambda: self.api.grain_status(serial),
+            "work": lambda: self.api.work_records(serial, start, end),
+            "events": lambda: self.api.device_events(serial),
+        }
+        extra: dict[str, Any] = {"errors": {}}
+        for key, call in calls.items():
+            try:
+                extra[key] = await call()
+            except PetlibroAuthError:
+                raise
+            except PetlibroError as err:
+                extra["errors"][key] = str(err)
+                _LOGGER.debug("%s: Zusatzdaten %s nicht verfügbar: %s", serial, key, err)
+        self._extra[serial] = extra
+        return extra
 
     def update_real(self, serial: str, real: dict) -> None:
         if self.data and serial in self.data:

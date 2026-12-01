@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für den Polar Wet Food Feeder (Healthmirror-Stil). */
 
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.3.0";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_SHORT = { mon: "Mo", tue: "Di", wed: "Mi", thu: "Do", fri: "Fr", sat: "Sa", sun: "So" };
 const TRAY_COLOR = { 1: "#4FDBF5", 2: "#9970FF", 3: "#B2F259" };
@@ -38,6 +38,12 @@ function countdown(ms) {
   const sec = s % 60;
   if (h > 0) return `${h}:${String(m).padStart(2, "0")} h`;
   return `${m}:${String(sec).padStart(2, "0")} min`;
+}
+
+function sinceText(ms) {
+  const min = Math.max(0, Math.floor(ms / 60000));
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`;
 }
 
 function untilText(ms) {
@@ -107,6 +113,8 @@ const STYLE = `
 .banner { border-radius:18px; padding:12px 16px; margin-bottom:16px; font-size:14px; font-weight:600; display:flex; gap:10px; align-items:center; }
 .banner.warn { background:linear-gradient(90deg, var(--red), var(--orange)); box-shadow:0 0 24px rgba(255,84,107,.35); }
 .banner.hint { background:linear-gradient(90deg, var(--orange), var(--yellow)); color:#1a1300; }
+.banner.info { background:rgba(61,237,158,.12); border:1px solid rgba(61,237,158,.45); color:#fff; font-weight:500; }
+.banner.info b { color:var(--green); font-weight:700; }
 .hero { display:grid; gap:18px; grid-template-columns:1fr; align-items:center; }
 @container (min-width: 640px) { .hero { grid-template-columns: minmax(240px, 1fr) 1fr; } }
 .feeder { width:100%; max-width:340px; margin:0 auto; display:block; overflow:visible; }
@@ -314,6 +322,11 @@ class PetlibroPilotCard extends HTMLElement {
       online: this._st("online")?.state === "on",
       blocked: this._st("door_blocked")?.state === "on",
       lidOpen: this._st("open_state")?.state === "on",
+      eating: (() => {
+        const e = this._st("eating_today");
+        const v = e ? Number(e.state) : d.eating_today_min;
+        return Number.isFinite(v) ? { min: v, count: e?.attributes?.mahlzeiten_heute ?? d.eating_count_today } : null;
+      })(),
       battery: Number(this._st("battery")?.state),
       wifi: this._st("wifi_rssi")?.state,
       schedules,
@@ -427,6 +440,14 @@ class PetlibroPilotCard extends HTMLElement {
     if (m.blocked) banners.push(`<div class="banner warn">⚠︎ Deckel blockiert – bitte am Gerät prüfen.</div>`);
     if (m.status === "fehler" && m.statusAttr.letzter_fehler)
       banners.push(`<div class="banner warn">⚠︎ ${esc(m.statusAttr.letzter_fehler)}</div>`);
+    if (m.status === "offen") {
+      const since = m.openedAt ? `seit ${hm(m.openedAt)}` : "";
+      const until = m.closeAt ? ` · schließt ${hm(m.closeAt)}` : " · Ende bestimmt die Petlibro-App";
+      const grund = m.statusAttr.grund || "unbekannt";
+      banners.push(
+        `<div class="banner info">Kachel ${m.statusAttr.kachel ?? m.pos ?? "?"} offen ${since} – geöffnet über <b>${esc(grund)}</b>${until}</div>`
+      );
+    }
     if (!m.online) banners.push(`<div class="banner hint">Gerät ist offline – Befehle kommen erst an, wenn es wieder verbunden ist.</div>`);
     r.querySelector(".banners").innerHTML = banners.join("");
     r.querySelector(".ctitle .st").innerHTML = m.pos ? `Kachel ${m.pos} vorne` : "";
@@ -464,7 +485,7 @@ class PetlibroPilotCard extends HTMLElement {
       g.querySelector(".tnext").textContent = nextByTray[k] || "";
     });
     r.querySelector(".lid").classList.toggle("open", open);
-    r.querySelector(".lidtxt").textContent = m.pos ? `KACHEL ${m.pos} · DECKEL ZU` : "DECKEL ZU";
+    r.querySelector(".lidtxt").textContent = m.pos ? `KACHEL ${m.pos} · DECKEL ${open ? "OFFEN" : "ZU"}` : `DECKEL ${open ? "OFFEN" : "ZU"}`;
   }
 
   _renderControls(m) {
@@ -589,6 +610,7 @@ class PetlibroPilotCard extends HTMLElement {
       )
       .join("");
     const src = (h) => {
+      if (h.grund || h.reason) return h.grund || h.reason;
       const s = h.source || "";
       if (s.startsWith("zeitplan:")) return s.slice(9);
       return { knopf: "Hand", dienst: "Automation", restore: "Neustart" }[s] || s || "–";
@@ -605,11 +627,12 @@ class PetlibroPilotCard extends HTMLElement {
                 <div class="r" style="color:var(--red)">Fehler</div></div>`;
             return `<div class="hrow"><div><div class="w">${hm(t)}</div><div class="d">${dayLabel(t)}</div></div>
               <div><span class="tb" style="background:${col}">K${h.plate}</span> <span class="d">${esc(src(h))}</span></div>
-              <div class="r">${h.minutes ?? "–"} min<div class="d">geplant ${h.planned ?? "–"}</div></div></div>`;
+              <div class="r">${h.minutes ?? "–"} min<div class="d">${h.planned ? `geplant ${h.planned}` : h.closed_by === "extern" ? "außerhalb HA zu" : "offen"}</div></div></div>`;
           })
           .join("")
       : `<div class="empty">Noch keine Fütterungen aufgezeichnet.</div>`;
-    el.innerHTML = `<div class="ctitle"><span class="l"><ha-icon icon="mdi:history"></ha-icon>Verlauf</span><span>${counts[6]} heute</span></div>
+    const eat = m.eating ? ` · ${m.eating.min} min gefressen` : "";
+    el.innerHTML = `<div class="ctitle"><span class="l"><ha-icon icon="mdi:history"></ha-icon>Verlauf</span><span>${counts[6]} heute${eat}</span></div>
       <div class="bars">${bars}</div><div class="hist">${rows}</div>`;
   }
 
@@ -624,6 +647,7 @@ class PetlibroPilotCard extends HTMLElement {
         <div class="tile"><div class="v">${bat}</div><div class="u">Strom</div></div>
         <div class="tile"><div class="v">${wifi}</div><div class="u">WLAN</div></div>
         <div class="tile"><div class="v" style="color:${m.blocked ? "var(--red)" : "var(--green)"}">${m.blocked ? "Blockiert" : "Frei"}</div><div class="u">Deckel</div></div>
+        <div class="tile"><div class="v" style="color:var(--lime)">${m.eating ? `${m.eating.min} min` : "–"}</div><div class="u">Fresszeit heute${m.eating?.count != null ? ` · ${m.eating.count}×` : ""}</div></div>
         <div class="tile"><div class="v">${m.schedules.filter((s) => s.enabled).length}/${m.schedules.length}</div><div class="u">Zeitpläne aktiv</div></div>
       </div>`;
   }
@@ -647,6 +671,11 @@ class PetlibroPilotCard extends HTMLElement {
       ring.setAttribute("stroke", left < 60000 ? "#FFCC47" : "#3DED9E");
       top.textContent = "SCHLIESST IN";
       mid.textContent = countdown(left);
+    } else if (status === "offen" && opened) {
+      ring.setAttribute("stroke-dashoffset", "0");
+      ring.setAttribute("stroke", "#4FDBF5");
+      top.textContent = "OFFEN SEIT";
+      mid.textContent = sinceText(Date.now() - new Date(opened).getTime());
     } else {
       ring.setAttribute("stroke-dashoffset", String(C));
       top.textContent = "STATUS";

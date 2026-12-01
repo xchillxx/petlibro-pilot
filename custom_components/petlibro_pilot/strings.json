@@ -167,6 +167,9 @@
       },
       "last_feeding": {
         "name": "Last feeding"
+      },
+      "eating_today": {
+        "name": "Eating time today"
       }
     },
     "binary_sensor": {

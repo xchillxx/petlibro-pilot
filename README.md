@@ -13,7 +13,8 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 | `button` Kachel öffnen / Schließen / Eine Kachel weiterdrehen | Handbedienung |
 | `switch` Zeitpläne aktiv | alle Zeitpläne des Geräts an/aus |
 | `switch` Zeitplan *Name* | jeder Zeitplan einzeln an/aus |
-| `sensor` Status | geschlossen / dreht / öffnet / offen / schließt / fehler |
+| `sensor` Status | geschlossen / dreht / öffnet / offen / schließt / fehler – mit Attribut `grund` (wer geöffnet hat) |
+| `sensor` Fresszeit heute | Minuten laut Petlibro-Cloud (sofern das Gerät sie meldet) |
 | `sensor` Aktuelle Kachel, Nächste Fütterung, Schließt um, Akku, WLAN | Anzeige |
 | `binary_sensor` Deckel offen, Online, Deckel blockiert | Anzeige |
 
@@ -22,6 +23,8 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 **Dienste** (für Automationen): `petlibro_pilot.open_plate` (Gerät, Kachel, Dauer), `petlibro_pilot.close`, `petlibro_pilot.rotate_to`.
 
 **Ereignis** `petlibro_pilot_feed` mit `action` = `opened` / `closed` / `failed` – z. B. für Push-Mitteilungen.
+
+**Öffnungen von außen:** Öffnet jemand den Deckel in der Petlibro-App („Jetzt füttern“) oder läuft ein Plan aus der App, zeigt Petlibro Pilot das nach dem nächsten Abruf (spätestens 1 Minute) als „offen“ an, mit Grund und Uhrzeit. „Schließen“ funktioniert dann auch aus HA. Wird in der App geschlossen, übernimmt HA das ebenfalls.
 
 Läuft Home Assistant während einer offenen Kachel neu an, wird die Schließzeit wiederhergestellt bzw. sofort geschlossen, wenn sie schon vorbei ist. Klappt das Schließen nicht, gibt es eine Benachrichtigung und alle 5 Minuten einen neuen Versuch.
 

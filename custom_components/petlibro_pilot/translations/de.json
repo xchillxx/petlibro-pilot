@@ -167,6 +167,9 @@
       },
       "last_feeding": {
         "name": "Letzte Fütterung"
+      },
+      "eating_today": {
+        "name": "Fresszeit heute"
       }
     },
     "binary_sensor": {

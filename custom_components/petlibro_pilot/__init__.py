@@ -145,6 +145,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: PetlibroConfigEntry) -> 
     )
     entry.runtime_data = data
     _arm_schedules(hass, data)
+    for feeder in feeders.values():
+        entry.async_on_unload(coordinator.async_add_listener(feeder.handle_cloud_update))
+        feeder.handle_cloud_update()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

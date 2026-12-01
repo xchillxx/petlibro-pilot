@@ -30,7 +30,15 @@ ROTATE_MAX_STEPS = 4
 ROTATE_POLL_SECONDS = 2.0
 ROTATE_TIMEOUT_SECONDS = 20.0
 # Nach dem Öffnen auf die Feed-ID warten (nötig zum Schließen).
-FEED_ID_TIMEOUT_SECONDS = 15.0
+FEED_ID_TIMEOUT_SECONDS = 10.0
+# Platzhalter der Cloud für „keine manuelle Fütterung offen“.
+NO_FEED_ID = 666666666
+# Öffnungen von außen (Petlibro-App, Petlibro-Plan) erst nach so vielen Abrufen ohne
+# Cloud-Meldung als geschlossen werten.
+EXTERNAL_CLOSE_CONFIRM_POLLS = 2
+# Zusatzdaten (Fressstatistik, Arbeitsprotokoll) seltener abrufen.
+EXTRA_INTERVAL = timedelta(minutes=5)
+CLOUD_LOG_LENGTH = 80
 CLOSE_RETRIES = 3
 CLOSE_RETRY_DELAY_SECONDS = 10.0
 

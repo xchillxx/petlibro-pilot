@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 import logging
 import time
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from homeassistant.components import persistent_notification
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -19,13 +20,16 @@ from .api import PetlibroApi, PetlibroError
 from .const import (
     CLOSE_RETRIES,
     CLOSE_RETRY_DELAY_SECONDS,
+    CLOUD_LOG_LENGTH,
     DEFAULT_DURATION_MIN,
     DOMAIN,
-    HISTORY_LENGTH,
     EVENT_FEED,
+    EXTERNAL_CLOSE_CONFIRM_POLLS,
     FEED_ID_TIMEOUT_SECONDS,
+    HISTORY_LENGTH,
     MAX_DURATION_MIN,
     MIN_DURATION_MIN,
+    NO_FEED_ID,
     PLATES,
     ROTATE_MAX_STEPS,
     ROTATE_POLL_SECONDS,
@@ -41,6 +45,41 @@ _LOGGER = logging.getLogger(__name__)
 async def _pause(seconds: float) -> None:
     """Wartezeit (in Tests ersetzbar)."""
     await asyncio.sleep(seconds)
+
+
+# Felder, unter denen die Cloud eine Fresszeit (Sekunden) melden kann.
+EATING_TIME_KEYS = ("petEatingTime", "todayEatingTime", "eatingTime", "todayPetEatingTime")
+EATING_COUNT_KEYS = ("todayEatingTimes", "eatingTimes", "todayEatingCount")
+
+
+def describe_source(source: str | None) -> str | None:
+    """Klartext, warum der Deckel offen ist bzw. war."""
+    if not source:
+        return None
+    if source.startswith("zeitplan:"):
+        return f"Zeitplan „{source.split(':', 1)[1]}“"
+    if source.startswith("petlibro_plan"):
+        detail = source.split(":", 1)[1] if ":" in source else ""
+        return f"Plan in der Petlibro-App {detail}".strip()
+    return {
+        "petlibro_app": "Petlibro-App (Jetzt füttern)",
+        "knopf": "Home Assistant",
+        "karte": "Home Assistant",
+        "manual": "Home Assistant",
+        "dienst": "Automation/Dienst",
+        "timer": "Zeit abgelaufen",
+        "extern": "Petlibro-App oder Gerät",
+        "restore": "nach HA-Neustart",
+    }.get(source.split(":", 1)[0], source)
+
+
+def is_valid_feed_id(value: Any) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value > 0
+        and value != NO_FEED_ID
+    )
 
 
 def is_wet_feeder(device: dict) -> bool:
@@ -78,6 +117,13 @@ class WetFeeder:
         self.busy: str | None = None  # "rotate" / "open" / "close" während einer Aktion
         # Verlauf der letzten Fütterungen (neueste zuerst)
         self.history: list[dict[str, Any]] = []
+        # Änderungen der Cloud-Rohwerte (zum Nachvollziehen fremder Aktionen)
+        self.cloud_log: list[dict[str, Any]] = []
+        self._last_snapshot: dict[str, Any] | None = None
+        self._seen_poll = -1
+        self._cloud_missing = 0
+        # Bereits beendete Fütterungen (IDs), damit Nachzügler der Cloud nicht neu zählen
+        self._finished_ids: list[Any] = []
 
     # --- Zustand aus der Cloud -------------------------------------------------
 
@@ -94,6 +140,10 @@ class WetFeeder:
         return (self.coordinator.data or {}).get(self.serial, {}).get("plan", {})
 
     @property
+    def extra(self) -> dict:
+        return (self.coordinator.data or {}).get(self.serial, {}).get("extra", {})
+
+    @property
     def name(self) -> str:
         return self.device.get("name") or "Wet Feeder"
 
@@ -108,9 +158,197 @@ class WetFeeder:
 
     @property
     def close_at(self) -> datetime | None:
-        if not self.active:
+        if not self.active or not self.active.get("close_at"):
             return None
         return dt_util.parse_datetime(self.active["close_at"])
+
+    @property
+    def open_reason(self) -> str | None:
+        return describe_source((self.active or {}).get("source"))
+
+    # --- Was die Cloud über offene Fütterungen weiß ----------------------------
+
+    def _device_tz(self) -> tzinfo:
+        name = self.real.get("timezone") or self.device.get("timezone")
+        if name:
+            try:
+                return ZoneInfo(name)
+            except (KeyError, ValueError):
+                pass
+        return dt_util.get_default_time_zone()
+
+    @property
+    def cloud_feed_id(self) -> int | None:
+        """ID einer laufenden manuellen Fütterung (auch aus der Petlibro-App)."""
+        feed_id = self.plan.get("manualFeedId")
+        return feed_id if is_valid_feed_id(feed_id) else None
+
+    def running_plan_entry(self, now: datetime | None = None) -> dict[str, Any] | None:
+        """Eintrag des Petlibro-App-Plans, dessen Zeitfenster gerade läuft."""
+        if self.plan.get("allCancelState"):
+            return None
+        now = now or dt_util.utcnow()
+        tz = self._device_tz()
+        for entry in self.plan.get("plan") or []:
+            if not isinstance(entry, dict) or entry.get("cancelState"):
+                continue
+            start = _plan_time(entry.get("tempExecutionStartTime") or entry.get("executionStartTime"), tz)
+            end = _plan_time(entry.get("tempExecutionEndTime") or entry.get("executionEndTime"), tz)
+            if start and end and start <= now < end:
+                return {**entry, "_start": start, "_end": end}
+        return None
+
+    def cloud_open_info(self) -> dict[str, Any] | None:
+        """Offene Fütterung laut Cloud – egal, wer sie gestartet hat."""
+        feed_id = self.cloud_feed_id
+        if feed_id is not None:
+            return {"feed_id": feed_id, "plate": self.plate_position, "source": "petlibro_app"}
+        entry = self.running_plan_entry()
+        if entry is not None:
+            start, end = entry["_start"], entry["_end"]
+            tz = self._device_tz()
+
+            def local(value: datetime) -> datetime:
+                return value.astimezone(tz)
+
+            return {
+                "feed_id": entry.get("id"),
+                "plate": entry.get("plate") if entry.get("plate") in PLATES else self.plate_position,
+                "source": f"petlibro_plan:{local(start):%H:%M}–{local(end):%H:%M}",
+                "opened_at": start.isoformat(),
+                "close_at": end.isoformat(),
+            }
+        return None
+
+    @property
+    def eating_today_min(self) -> float | None:
+        """Fresszeit heute in Minuten, sofern die Cloud sie meldet."""
+        grain = self.extra.get("grain")
+        if isinstance(grain, dict):
+            for key in EATING_TIME_KEYS:
+                value = grain.get(key)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    return round(value / 60, 1)
+        return None
+
+    @property
+    def eating_count_today(self) -> int | None:
+        grain = self.extra.get("grain")
+        if isinstance(grain, dict):
+            for key in EATING_COUNT_KEYS:
+                value = grain.get(key)
+                if isinstance(value, int) and not isinstance(value, bool):
+                    return value
+        return None
+
+    @callback
+    def handle_cloud_update(self) -> None:
+        """Nach jedem Cloud-Abruf: fremde Öffnungen/Schließungen übernehmen."""
+        poll = self.coordinator.poll_count
+        if poll == self._seen_poll or not self.coordinator.last_update_success:
+            return
+        self._seen_poll = poll
+        self._log_cloud()
+        if self.busy or self._lock.locked():
+            return
+        info = self.cloud_open_info()
+        now = dt_util.utcnow()
+        if self.active is None:
+            if info is not None and info.get("feed_id") not in self._finished_ids:
+                self._adopt_external(info, now)
+            return
+        if info is not None:
+            self._cloud_missing = 0
+            if self.active.get("external") and info.get("close_at"):
+                self.active["close_at"] = info["close_at"]
+            return
+        if not self.active.get("external"):
+            # Eigene Öffnung: nur als fremd geschlossen werten, wenn die Cloud für
+            # diese Öffnung eine echte ID gemeldet hatte und sie jetzt weg ist.
+            opened = dt_util.parse_datetime(self.active.get("opened_at") or "")
+            if not is_valid_feed_id(self.active.get("feed_id")):
+                return
+            if opened and now - opened < timedelta(minutes=2):
+                return
+        self._cloud_missing += 1
+        if self._cloud_missing >= EXTERNAL_CLOSE_CONFIRM_POLLS:
+            self._finish_external(now)
+
+    def _adopt_external(self, info: dict[str, Any], now: datetime) -> None:
+        self.active = {
+            "plate": info.get("plate"),
+            "feed_id": info.get("feed_id"),
+            "opened_at": info.get("opened_at") or now.isoformat(),
+            "close_at": info.get("close_at"),
+            "duration": None,
+            "source": info["source"],
+            "external": True,
+        }
+        self._cloud_missing = 0
+        self.last_error = None
+        _LOGGER.info("%s: offen laut Cloud (%s)", self.name, describe_source(info["source"]))
+        self._save_state()
+        self._fire("opened", info.get("plate"), info["source"])
+
+    def _remember_finished(self, feed_id: Any) -> None:
+        if feed_id is not None and feed_id != NO_FEED_ID:
+            self._finished_ids = [feed_id, *self._finished_ids][:10]
+
+    def _finish_external(self, now: datetime) -> None:
+        self._cancel_close_timer()
+        finished = self.active or {}
+        self._remember_finished(finished.get("feed_id"))
+        self.active = None
+        self._cloud_missing = 0
+        opened = dt_util.parse_datetime(finished.get("opened_at") or "")
+        self._add_history(
+            {
+                "opened_at": finished.get("opened_at"),
+                "closed_at": now.isoformat(),
+                "plate": finished.get("plate"),
+                "planned": finished.get("duration"),
+                "minutes": round((now - opened).total_seconds() / 60, 1) if opened else None,
+                "source": finished.get("source"),
+                "closed_by": "extern",
+            }
+        )
+        _LOGGER.info("%s: außerhalb von HA geschlossen", self.name)
+        self._save_state()
+        self._fire("closed", finished.get("plate"), "extern")
+
+    def _log_cloud(self) -> None:
+        real, plan, extra = self.real, self.plan, self.extra
+        snapshot: dict[str, Any] = {
+            "running": real.get("runningState"),
+            "pos": real.get("platePosition"),
+            "feed_id": plan.get("manualFeedId"),
+            "door_error": real.get("doorErrorState"),
+            "barn_error": real.get("barnDoorError"),
+            "plan": [
+                [
+                    e.get("id"),
+                    e.get("executionStartTime"),
+                    e.get("state"),
+                    e.get("realExecutionTime"),
+                    e.get("realFeedDuration"),
+                    e.get("failReason"),
+                ]
+                for e in (plan.get("plan") or [])
+                if isinstance(e, dict)
+            ],
+        }
+        grain = extra.get("grain")
+        if isinstance(grain, dict):
+            snapshot["grain"] = {
+                k: v for k, v in grain.items() if isinstance(v, (int, float, str, bool)) or v is None
+            }
+        if snapshot == self._last_snapshot:
+            return
+        self._last_snapshot = snapshot
+        self.cloud_log = [{"at": dt_util.utcnow().isoformat(), **snapshot}, *self.cloud_log][
+            :CLOUD_LOG_LENGTH
+        ]
+        self._save_state()
 
     # --- Persistenz ------------------------------------------------------------
 
@@ -122,6 +360,7 @@ class WetFeeder:
             "manual_plate": self.manual_plate,
             "manual_duration": self.manual_duration,
             "history": self.history,
+            "cloud_log": self.cloud_log,
         }
 
     async def async_restore(self, saved: dict | None) -> None:
@@ -135,10 +374,14 @@ class WetFeeder:
             self.manual_duration = saved["manual_duration"]
         if isinstance(saved.get("history"), list):
             self.history = saved["history"][:HISTORY_LENGTH]
+        if isinstance(saved.get("cloud_log"), list):
+            self.cloud_log = saved["cloud_log"][:CLOUD_LOG_LENGTH]
         active = saved.get("active")
         if not active:
             return
         self.active = active
+        if active.get("external"):
+            return  # gehört der Petlibro-App; der nächste Abruf klärt den Stand
         close_at = self.close_at
         if close_at is None or close_at <= dt_util.utcnow():
             _LOGGER.info("%s: Öffnung war beim Neustart überfällig, schließe jetzt", self.name)
@@ -281,11 +524,12 @@ class WetFeeder:
             plan = await self.api.wet_plan(self.serial)
             self.coordinator.update_plan(self.serial, plan)
             feed_id = plan.get("manualFeedId")
-            if isinstance(feed_id, int):
+            if is_valid_feed_id(feed_id):
                 return feed_id
             if time.monotonic() >= deadline:
-                _LOGGER.warning("%s: keine Feed-ID nach dem Öffnen gefunden", self.name)
-                return None
+                # Ohne echte ID schließt stopFeedNow auch mit dem Platzhalter.
+                _LOGGER.info("%s: keine eigene Feed-ID gemeldet (%s)", self.name, feed_id)
+                return feed_id if isinstance(feed_id, int) else None
             await _pause(2)
 
     async def _close_locked(self, source: str) -> None:
@@ -324,8 +568,10 @@ class WetFeeder:
         finally:
             self.busy = None
         finished = self.active or {}
+        self._remember_finished(finished.get("feed_id"))
         self.active = None
         self.last_error = None
+        self._cloud_missing = 0
         if finished.get("opened_at"):
             opened = dt_util.parse_datetime(finished["opened_at"])
             closed = dt_util.utcnow()
@@ -394,3 +640,14 @@ class WetFeeder:
 
     def _notify(self) -> None:
         self.coordinator.async_update_listeners()
+
+
+def _plan_time(value: Any, tz: tzinfo) -> datetime | None:
+    """„2026-11-26 06:00“ in Gerätezeit → UTC."""
+    if not isinstance(value, str):
+        return None
+    try:
+        local = datetime.strptime(value.strip()[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+    return local.replace(tzinfo=tz).astimezone(dt_util.UTC)

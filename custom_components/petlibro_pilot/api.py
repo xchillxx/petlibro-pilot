@@ -170,6 +170,20 @@ class PetlibroApi:
         )
         return data if isinstance(data, dict) else {}
 
+    async def grain_status(self, serial: str) -> Any:
+        """Tagesstatistik (bei anderen Feedern u. a. Fresszeit `petEatingTime`)."""
+        return await self.request("/device/data/grainStatus", {"id": serial, "deviceSn": serial})
+
+    async def work_records(self, serial: str, start_ms: int, end_ms: int, size: int = 50) -> Any:
+        """Arbeitsprotokoll des Geräts (Öffnen, Schließen, Fressen …)."""
+        return await self.request(
+            "/device/workRecord/list",
+            {"deviceSn": serial, "startTime": start_ms, "endTime": end_ms, "size": size},
+        )
+
+    async def device_events(self, serial: str) -> Any:
+        return await self.request("/data/event/deviceEventsV2", {"id": serial})
+
     # --- Wet Feeder -------------------------------------------------------
 
     async def manual_feed_now(self, serial: str, plate: int) -> Any:

@@ -14,6 +14,7 @@ from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -21,7 +22,7 @@ from homeassistant.util import dt as dt_util
 
 from . import PetlibroConfigEntry
 from .entity import PetlibroEntity
-from .feeder import WetFeeder
+from .feeder import WetFeeder, describe_source
 from .schedule import Schedule, next_feeding
 
 STATUS_OPTIONS = ["geschlossen", "offen", "dreht", "oeffnet", "schliesst", "fehler"]
@@ -41,6 +42,7 @@ async def async_setup_entry(
             NextFeedingSensor(feeder, "next_feeding", data.schedules_for(feeder.serial)),
             CloseAtSensor(feeder, "close_at"),
             LastFeedingSensor(feeder, "last_feeding"),
+            EatingTodaySensor(feeder, "eating_today"),
             BatterySensor(feeder, "battery"),
             WifiSensor(feeder, "wifi_rssi"),
         ]
@@ -73,8 +75,12 @@ class StatusSensor(PetlibroEntity, SensorEntity):
         return {
             "kachel": active.get("plate"),
             "quelle": active.get("source"),
+            "grund": self.feeder.open_reason,
+            "von_aussen": bool(active.get("external")),
             "geoeffnet_um": active.get("opened_at"),
+            "schliesst_um": active.get("close_at"),
             "letzter_fehler": self.feeder.last_error,
+            "geraet_status": self.feeder.real.get("runningState"),
         }
 
 
@@ -141,7 +147,28 @@ class LastFeedingSensor(PetlibroEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"verlauf": self.feeder.history[:10]}
+        return {
+            "verlauf": [
+                {**item, "grund": describe_source(item.get("source"))}
+                for item in self.feeder.history[:10]
+            ]
+        }
+
+
+class EatingTodaySensor(PetlibroEntity, SensorEntity):
+    """Fresszeit heute laut Petlibro-Cloud (Minuten)."""
+
+    _attr_icon = "mdi:cat"
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    @property
+    def native_value(self) -> float | None:
+        return self.feeder.eating_today_min
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"mahlzeiten_heute": self.feeder.eating_count_today}
 
 
 class BatterySensor(PetlibroEntity, SensorEntity):
