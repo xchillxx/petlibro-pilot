@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PetlibroConfigEntry
-from .entity import PetlibroEntity
+from .entity import LitterEntity, PetlibroEntity
 from .feeder import WetFeeder
 from .schedule import Schedule
 
@@ -24,6 +24,11 @@ async def async_setup_entry(
     for feeder in data.feeders.values():
         entities.append(SchedulesSwitch(feeder, "schedules"))
         entities += [ScheduleSwitch(feeder, s) for s in data.schedules_for(feeder.serial)]
+    for litter in data.litters.values():
+        entities += [
+            DeodorizationSwitch(litter, "litter_deodorization"),
+            AutoCleanSwitch(litter, "litter_auto_clean"),
+        ]
     async_add_entities(entities)
 
 
@@ -67,3 +72,45 @@ class ScheduleSwitch(PetlibroEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.feeder.schedule_enabled[self.schedule.id] = False
         self.feeder.save()
+
+
+class DeodorizationSwitch(LitterEntity, SwitchEntity):
+    _attr_icon = "mdi:air-filter"
+
+    @property
+    def is_on(self) -> bool:
+        return self.litter.deodorization_on
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"modus": self.litter.deodorization_mode}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.litter.async_set_deodorization(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.litter.async_set_deodorization(False)
+
+
+class AutoCleanSwitch(LitterEntity, SwitchEntity):
+    """Automatisch reinigen nach jedem Toilettengang (cleanMode AUTO/MANUAL)."""
+
+    _attr_icon = "mdi:robot-vacuum"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.litter.auto_clean is not None
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.litter.auto_clean)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"verzoegerung_s": self.litter.settings.get("autoDelaySec")}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.litter.async_set_auto_clean(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.litter.async_set_auto_clean(False)

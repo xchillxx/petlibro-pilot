@@ -30,6 +30,24 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 
 Läuft Home Assistant während einer offenen Kachel neu an, wird die Schließzeit wiederhergestellt bzw. sofort geschlossen, wenn sie schon vorbei ist. Klappt das Schließen nicht, gibt es eine Benachrichtigung und alle 5 Minuten einen neuen Versuch.
 
+## Katzenklo (Luma Smart Litter Box)
+
+Seit 0.4.0 wird auch das **PETLIBRO Luma Smart Litter Box** (PLLB001) eingebunden:
+
+| Entität | Zweck |
+|---|---|
+| `sensor` Status | bereit / arbeitet / angehalten / offline, Attribut `meldung` (z. B. „Abfalleimer voll“) |
+| `binary_sensor` Problem, Abfalleimer voll, Online | Anzeige; bei einem Problem gibt es eine HA-Benachrichtigung |
+| `sensor` Toilettengänge heute, Letzter Toilettengang, Letzte Reinigung, Streu-Füllstand | aus dem Protokoll der Cloud |
+| `sensor` Reinigung fällig in / Filterwechsel in / Mattenwechsel in | Tage |
+| `button` Reinigen, Abfall leeren, Streu ebnen, Luftreinigung, Stopp | wie in der App |
+| `button` Reinigungs- / Filtererinnerung zurücksetzen | nach der Wartung |
+| `switch` Geruchsneutralisierung, Automatisch reinigen | Einstellungen |
+
+**Ereignis** `petlibro_pilot_litter` mit `action` = `problem` (mit `message`), `ok` oder `visit` (Toilettengang mit `sekunden`, `gewicht`, `text`) – z. B. für Push-Mitteilungen.
+
+Eigene Karte: `type: custom:petlibro-litter-card` (Status, Bedienung, Toilettengänge heute, Tagesverlauf, Wartung, Protokoll wie in der App).
+
 ## Dashboard-Karte
 
 Die Integration bringt eine eigene Karte mit, die automatisch geladen wird (keine Ressource nötig):

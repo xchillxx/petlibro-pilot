@@ -15,12 +15,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import PetlibroApi, PetlibroAuthError, PetlibroError
 from .const import DOMAIN, EXTRA_INTERVAL, UPDATE_INTERVAL
 from .feeder import is_wet_feeder
+from .litter import is_litter_box
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
-    """data = {serial: {"device", "real", "plan", "extra"}} – nur Wet Feeder.
+    """data = {serial: {...}} – Wet Feeder ("kind": "feeder") und Katzenklos ("kind": "litter").
+
+    Wet Feeder: device, real, plan, extra, work. Katzenklo: device, real, data_real,
+    settings, work.
 
     `extra` (Fressstatistik, Arbeitsprotokoll, Ereignisse) wird nur alle paar Minuten
     geholt; Fehler dort stören den normalen Abruf nicht.
@@ -42,6 +46,8 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self._work: dict[str, Any] = {}
         # Ob das Arbeitsprotokoll beim letzten Abruf geladen werden konnte
         self.work_ok: dict[str, bool] = {}
+        self._settings: dict[str, dict] = {}
+        self._settings_at: dict[str, float] = {}
 
     async def _async_update_data(self) -> dict[str, dict]:
         try:
@@ -52,6 +58,9 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 serial = device.get("deviceSn")
                 if not serial:
                     continue
+                if is_litter_box(device):
+                    result[serial] = await self._fetch_litter(serial, device)
+                    continue
                 if not is_wet_feeder(device):
                     others.append(device)
                     continue
@@ -60,6 +69,7 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 extra = await self._fetch_extra(serial)
                 work = await self._fetch_work(serial)
                 result[serial] = {
+                    "kind": "feeder",
                     "device": device,
                     "real": real,
                     "plan": plan,
@@ -95,6 +105,42 @@ class PetlibroCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 _LOGGER.debug("%s: Zusatzdaten %s nicht verfügbar: %s", serial, key, err)
         self._extra[serial] = extra
         return extra
+
+    def force_extra(self, serial: str) -> None:
+        """Zusatzdaten/Einstellungen beim nächsten Abruf neu holen."""
+        self._extra_at.pop(serial, None)
+        self._settings_at.pop(serial, None)
+
+    async def _fetch_litter(self, serial: str, device: dict) -> dict[str, Any]:
+        real = await self.api.real_info(serial)
+        try:
+            data_real = await self.api.data_real_info(serial)
+        except PetlibroAuthError:
+            raise
+        except PetlibroError as err:
+            _LOGGER.debug("%s: data/realInfo nicht verfügbar: %s", serial, err)
+            data_real = {}
+        now = time.monotonic()
+        last = self._settings_at.get(serial)
+        if last is None or now - last >= EXTRA_INTERVAL.total_seconds():
+            self._settings_at[serial] = now
+            try:
+                self._settings[serial] = await self.api.attribute_settings(serial)
+            except PetlibroAuthError:
+                raise
+            except PetlibroError as err:
+                _LOGGER.debug("%s: Einstellungen nicht verfügbar: %s", serial, err)
+        return {
+            "kind": "litter",
+            "device": device,
+            "real": real,
+            "data_real": data_real,
+            "settings": self._settings.get(serial, {}),
+            "work": await self._fetch_work(serial),
+        }
+
+    def serials(self, kind: str) -> list[str]:
+        return [sn for sn, d in (self.data or {}).items() if d.get("kind") == kind]
 
     async def _fetch_work(self, serial: str) -> Any:
         """Arbeitsprotokoll der letzten 2 Tage (bei jedem Abruf, für den Deckelzustand)."""

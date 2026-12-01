@@ -47,6 +47,7 @@ from .const import (
     WEEKDAYS,
 )
 from .feeder import is_wet_feeder
+from .litter import is_litter_box
 from .schedule import Schedule
 
 _LOGGER = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ async def _validate(hass, email: str, password: str) -> tuple[str, str, list[dic
         )
         if result is None or (devices and not result[2]):
             result = (token, country, devices)
-        if any(is_wet_feeder(d) for d in devices):
+        if any(is_wet_feeder(d) or is_litter_box(d) for d in devices):
             return token, country, devices
     if result is not None:
         return result
@@ -135,7 +136,7 @@ class PetlibroPilotConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
                 detail = str(err)
             else:
-                if not any(is_wet_feeder(d) for d in devices):
+                if not any(is_wet_feeder(d) or is_litter_box(d) for d in devices):
                     errors["base"] = "no_devices" if not devices else "no_wet_feeder"
                     found = _describe_devices(devices)
                 else:

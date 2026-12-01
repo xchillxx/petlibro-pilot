@@ -38,6 +38,7 @@ from .const import (
 from .coordinator import PetlibroCoordinator
 from .feeder import WetFeeder
 from .frontend import async_register_card, register_websocket
+from .litter import LitterBox
 from .schedule import Schedule
 from .schedule_services import register_schedule_services
 
@@ -64,6 +65,7 @@ class PetlibroData:
     options_snapshot: dict
     store: Store | None = None
     unsubs: list = field(default_factory=list)
+    litters: dict[str, LitterBox] = field(default_factory=dict)
 
     def schedules_for(self, serial: str) -> list[Schedule]:
         return [s for s in self.schedules if s.device_sn == serial]
@@ -123,14 +125,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: PetlibroConfigEntry) -> 
     def _save() -> None:
         store.async_delay_save(lambda: {sn: f.export_state() for sn, f in feeders.items()}, 1)
 
-    for serial in coordinator.data:
+    for serial in coordinator.serials("feeder"):
         feeder = WetFeeder(hass, api, coordinator, serial, _save)
         await feeder.async_restore(saved.get(serial))
         feeders[serial] = feeder
 
     if coordinator.other_devices:
         _LOGGER.info(
-            "Petlibro: %s weitere Geräte ignoriert (nur Wet Feeder unterstützt): %s",
+            "Petlibro: %s weitere Geräte ignoriert (unterstützt: Wet Feeder, Katzenklo): %s",
             len(coordinator.other_devices),
             ", ".join(d.get("productName", "?") for d in coordinator.other_devices),
         )
@@ -143,8 +145,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: PetlibroConfigEntry) -> 
         options_snapshot=dict(entry.options),
         store=store,
     )
+    data.litters = {
+        serial: LitterBox(hass, api, coordinator, serial) for serial in coordinator.serials("litter")
+    }
     entry.runtime_data = data
     _arm_schedules(hass, data)
+    for litter in data.litters.values():
+        entry.async_on_unload(coordinator.async_add_listener(litter.handle_cloud_update))
+        litter.handle_cloud_update()
     for feeder in feeders.values():
         entry.async_on_unload(coordinator.async_add_listener(feeder.handle_cloud_update))
         feeder.handle_cloud_update()

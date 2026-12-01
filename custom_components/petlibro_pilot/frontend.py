@@ -13,12 +13,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.loader import async_get_integration
 
-from .const import CARD_URL, DOMAIN
+from .const import CARD_URL, DOMAIN, LITTER_CARD_URL
 from .feeder import describe_source
 
 _LOGGER = logging.getLogger(__name__)
 
 CARD_FILE = Path(__file__).parent / "frontend" / "petlibro-pilot-card.js"
+LITTER_CARD_FILE = Path(__file__).parent / "frontend" / "petlibro-litter-card.js"
 
 
 async def async_register_card(hass: HomeAssistant) -> None:
@@ -32,10 +33,14 @@ async def async_register_card(hass: HomeAssistant) -> None:
         return
     integration = await async_get_integration(hass, DOMAIN)
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(CARD_FILE), cache_headers=False)]
+        [
+            StaticPathConfig(CARD_URL, str(CARD_FILE), cache_headers=False),
+            StaticPathConfig(LITTER_CARD_URL, str(LITTER_CARD_FILE), cache_headers=False),
+        ]
     )
     try:
         add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+        add_extra_js_url(hass, f"{LITTER_CARD_URL}?v={integration.version}")
     except KeyError:
         _LOGGER.warning("Frontend nicht geladen – Petlibro-Karte muss als Ressource eingetragen werden")
 
@@ -96,6 +101,54 @@ def describe_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     return result
 
 
+def _device_id(hass: HomeAssistant, entry_id: str, serial: str) -> str | None:
+    dev_reg = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(dev_reg, entry_id):
+        if (DOMAIN, serial) in device.identifiers:
+            return device.id
+    return None
+
+
+@callback
+def describe_litters(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Alle Katzenklos mit Entitäten (nach Schlüssel), Protokoll und Wartung."""
+    ent_reg = er.async_get(hass)
+    result: list[dict[str, Any]] = []
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        entries = er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+        for serial, litter in entry.runtime_data.litters.items():
+            prefix = f"{serial}_"
+            result.append(
+                {
+                    "device_id": _device_id(hass, entry.entry_id, serial),
+                    "serial": serial,
+                    "name": litter.name,
+                    "model": litter.device.get("productName"),
+                    "entities": {
+                        e.unique_id[len(prefix):]: e.entity_id
+                        for e in entries
+                        if e.unique_id.startswith(prefix)
+                    },
+                    "timeline": litter.timeline,
+                    "visits": litter.visits[:60],
+                    "maintenance": {
+                        "cleaning": [litter.days("remainingCleaningDays"), litter.real.get("machineCleaningFrequency")],
+                        "filter": [litter.days("remainingReplacementDays"), litter.real.get("filterReplacementFrequency")],
+                        "mat": [litter.days("remainingMatDays"), litter.real.get("matReplacementFrequency")],
+                    },
+                }
+            )
+    return result
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/litter_boxes"})
+@callback
+def ws_litter_boxes(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    connection.send_result(msg["id"], describe_litters(hass))
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/devices"})
 @callback
 def ws_devices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
@@ -105,3 +158,4 @@ def ws_devices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
 @callback
 def register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_devices)
+    websocket_api.async_register_command(hass, ws_litter_boxes)

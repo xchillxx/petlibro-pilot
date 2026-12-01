@@ -77,7 +77,7 @@ async def test_only_wet_feeder_gets_entities(hass, fake_cloud):
     devices = dr.async_entries_for_config_entry(
         dr.async_get(hass), hass.config_entries.async_entries(DOMAIN)[0].entry_id
     )
-    assert [d.name for d in devices] == ["Katzen-Bar"]
+    assert sorted(d.name for d in devices) == ["Katzen-Bar", "Klo"]
     assert hass.states.get(entity_id(hass, "sensor", "plate_position")).state == "1"
     assert hass.states.get(entity_id(hass, "sensor", "status")).state == "geschlossen"
 
@@ -543,3 +543,103 @@ async def test_eating_time_and_cloud_log(hass, fake_cloud):
     feeder = entry.runtime_data.feeders[SN]
     assert feeder.cloud_log and feeder.cloud_log[0]["grain"]["petEatingTime"] == 315
     assert "events" in entry.runtime_data.coordinator.data[SN]["extra"]["errors"]
+
+
+LB = "LB0001"
+
+
+def litter_id(hass, platform, key):
+    return er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{LB}_{key}")
+
+
+async def test_litter_box_entities_and_problem(hass, fake_cloud):
+    events = []
+    hass.bus.async_listen("petlibro_pilot_litter", lambda e: events.append(e.data))
+    entry = await setup_entry(hass)
+    assert hass.states.get(litter_id(hass, "sensor", "litter_status")).state == "bereit"
+    assert hass.states.get(litter_id(hass, "binary_sensor", "litter_problem")).state == "off"
+    assert hass.states.get(litter_id(hass, "sensor", "litter_level")).state == "60"
+    assert hass.states.get(litter_id(hass, "sensor", "litter_filter_days")).state == "2"
+    assert hass.states.get(litter_id(hass, "switch", "litter_deodorization")).state == "on"
+    assert hass.states.get(litter_id(hass, "switch", "litter_auto_clean")).state == "on"
+    # Abfalleimer voll → angehalten, Problem + Benachrichtigung + Ereignis
+    fake_cloud.litter_real.update(rubbishFullState=True, deviceStoppedWorking=True)
+    fake_cloud.litter_data["exceptionMessage"] = "Abfalleimer voll"
+    await _poll(hass, entry)
+    state = hass.states.get(litter_id(hass, "sensor", "litter_status"))
+    assert state.state == "angehalten"
+    assert state.attributes["meldung"] == "Abfalleimer voll"
+    assert hass.states.get(litter_id(hass, "binary_sensor", "litter_bin_full")).state == "on"
+    assert hass.states.get(litter_id(hass, "binary_sensor", "litter_problem")).state == "on"
+    assert events[-1]["action"] == "problem"
+    # geleert
+    fake_cloud.litter_real.update(rubbishFullState=False, deviceStoppedWorking=False)
+    fake_cloud.litter_data["exceptionMessage"] = ""
+    await _poll(hass, entry)
+    assert hass.states.get(litter_id(hass, "sensor", "litter_status")).state == "bereit"
+    assert events[-1]["action"] == "ok"
+
+
+async def test_litter_commands_and_switches(hass, fake_cloud):
+    await setup_entry(hass)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": litter_id(hass, "button", "litter_clean")}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert ("cmd", "CLEAN") in fake_cloud.calls
+    assert hass.states.get(litter_id(hass, "sensor", "litter_status")).state == "arbeitet"
+    for key, action in (("litter_empty", "EMPTY"), ("litter_leveling", "LEVELING"),
+                        ("litter_stop", "STOP"), ("litter_vacuum", "VACUUM")):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": litter_id(hass, "button", key)}, blocking=True
+        )
+        assert ("cmd", action) in fake_cloud.calls
+    await hass.services.async_call(
+        "button", "press", {"entity_id": litter_id(hass, "button", "litter_reset_filter")},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(litter_id(hass, "sensor", "litter_filter_days")).state == "90"
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": litter_id(hass, "switch", "litter_deodorization")},
+        blocking=True,
+    )
+    assert ("deo", "SMART", False) in fake_cloud.calls
+    assert hass.states.get(litter_id(hass, "switch", "litter_deodorization")).state == "off"
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": litter_id(hass, "switch", "litter_auto_clean")},
+        blocking=True,
+    )
+    assert ("clean_mode", "MANUAL", 60) in fake_cloud.calls
+
+
+async def test_litter_visits_and_websocket(hass, fake_cloud, hass_ws_client):
+    events = []
+    hass.bus.async_listen("petlibro_pilot_litter", lambda e: events.append(e.data))
+    now = dt_util.utcnow()
+
+    def rec(event, minutes, params="{}", content="", kind="DETECTION_EVENT"):
+        return {"type": kind, "eventType": event, "params": params, "content": content,
+                "recordTime": int((now - timedelta(minutes=minutes)).timestamp() * 1000)}
+
+    fake_cloud.litter_records = [
+        rec("PET_TOILET_EVENT", 30, '{"seconds":"01m20s","weight":"4.8"}', "Katze war 1:20 auf dem Klo"),
+        rec("AUTO_CLEAN_SUCCESS_EVENT", 25, content="Reinigung abgeschlossen", kind="CLEAN_EVENT"),
+    ]
+    entry = await setup_entry(hass)
+    assert hass.states.get(litter_id(hass, "sensor", "litter_visits_today")).state in ("0", "1")
+    last = hass.states.get(litter_id(hass, "sensor", "litter_last_visit"))
+    assert last.attributes["sekunden"] == 80
+    assert last.attributes["gewicht"] == 4.8
+    assert hass.states.get(litter_id(hass, "sensor", "litter_last_clean")).state != "unknown"
+    fake_cloud.litter_records.append(rec("PET_TOILET_EVENT", 1, '{"seconds":"45s"}', "neu"))
+    await _poll(hass, entry)
+    assert events[-1]["action"] == "visit" and events[-1]["sekunden"] == 45
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "petlibro_pilot/litter_boxes"})
+    msg = await client.receive_json()
+    box = msg["result"][0]
+    assert box["entities"]["litter_clean"].startswith("button.")
+    assert box["timeline"][0]["text"] == "neu"
+    assert box["maintenance"]["filter"] == [2, 90]
+

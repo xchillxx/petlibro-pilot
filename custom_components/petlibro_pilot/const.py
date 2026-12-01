@@ -43,6 +43,7 @@ CLOSE_RETRIES = 3
 CLOSE_RETRY_DELAY_SECONDS = 10.0
 
 EVENT_FEED = f"{DOMAIN}_feed"  # data: device_sn, action (opened/closed/failed), plate, source
+EVENT_LITTER = f"{DOMAIN}_litter"  # data: device_sn, action (problem/ok/visit), …
 
 STORAGE_VERSION = 1
 HISTORY_LENGTH = 30
@@ -58,3 +59,4 @@ SERVICE_DELETE_SCHEDULE = "delete_schedule"
 SERVICE_PLAY_SOUND = "play_sound"
 
 CARD_URL = "/petlibro_pilot/petlibro-pilot-card.js"
+LITTER_CARD_URL = "/petlibro_pilot/petlibro-litter-card.js"

@@ -25,7 +25,20 @@ class FakeCloud:
              "softwareVersion": "2.0.35"},
             {"deviceSn": "WF0002", "productName": "Dockstream Smart Fountain",
              "productIdentifier": "PLWF105", "name": "Brunnen"},
+            {"deviceSn": "LB0001", "productName": "Luma Smart Litter Box",
+             "productIdentifier": "PLLB001", "name": "Klo", "online": True,
+             "softwareVersion": "1.0.21"},
         ]
+        self.litter_real = {"online": True, "runningState": "IDLE", "deviceStoppedWorking": False,
+                            "rubbishFullState": False, "rubbishInplaceState": True,
+                            "weightPercent": 60, "remainingCleaningDays": 42,
+                            "machineCleaningFrequency": 60, "remainingReplacementDays": 2,
+                            "filterReplacementFrequency": 90}
+        self.litter_data = {"exceptionMessage": "", "doorState": "CLOSE", "remainingMatDays": 42,
+                            "actDeodorizationMode": "SMART"}
+        self.litter_settings = {"cleanMode": "AUTO", "autoDelaySec": 60,
+                                "deodorizationModeSwitch": True, "deodorizationMode": "SMART"}
+        self.litter_records = []
 
     def record(self, event_type, kind="WET_GRAIN_EVENT", at=None, params="{}"):
         from homeassistant.util import dt as dt_util
@@ -75,6 +88,8 @@ class FakeApi:
         return CLOUD.devices
 
     async def real_info(self, serial):
+        if serial == "LB0001":
+            return dict(CLOUD.litter_real)
         return {"platePosition": CLOUD.position, "online": True, "electricQuantity": 80,
                 "barnDoorError": False, "wifiRssi": -55, "runningState": CLOUD.running,
                 "timezone": "Europe/Berlin"}
@@ -92,7 +107,35 @@ class FakeApi:
         from custom_components.petlibro_pilot.api import PetlibroError
         if CLOUD.work_error:
             raise PetlibroError("kaputt")
-        return [{"recordTime": "2026/12/01", "workRecords": list(CLOUD.records)}]
+        records = CLOUD.litter_records if serial == "LB0001" else CLOUD.records
+        return [{"recordTime": "2026/12/01", "workRecords": list(records)}]
+
+    async def data_real_info(self, serial):
+        return dict(CLOUD.litter_data)
+
+    async def attribute_settings(self, serial):
+        return dict(CLOUD.litter_settings)
+
+    async def exec_command(self, serial, action):
+        CLOUD.calls.append(("cmd", action))
+        if action == "CLEAN":
+            CLOUD.litter_real["runningState"] = "CLEANING"
+
+    async def cleaning_reset(self, serial):
+        CLOUD.calls.append(("reset", "cleaning"))
+        CLOUD.litter_real["remainingCleaningDays"] = 60
+
+    async def filter_reset(self, serial):
+        CLOUD.calls.append(("reset", "filter"))
+        CLOUD.litter_real["remainingReplacementDays"] = 90
+
+    async def set_deodorization(self, serial, mode, on):
+        CLOUD.calls.append(("deo", mode, on))
+        CLOUD.litter_settings["deodorizationModeSwitch"] = on
+
+    async def set_clean_mode(self, serial, mode, delay):
+        CLOUD.calls.append(("clean_mode", mode, delay))
+        CLOUD.litter_settings["cleanMode"] = mode
 
     async def device_events(self, serial):
         from custom_components.petlibro_pilot.api import PetlibroError

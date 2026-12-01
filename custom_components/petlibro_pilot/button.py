@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PetlibroConfigEntry
-from .entity import PetlibroEntity
+from .entity import LitterEntity, PetlibroEntity
 
 
 async def async_setup_entry(
@@ -22,6 +23,16 @@ async def async_setup_entry(
             CloseButton(feeder, "close"),
             RotateButton(feeder, "rotate"),
             SoundButton(feeder, "sound"),
+        ]
+    for litter in entry.runtime_data.litters.values():
+        entities += [
+            LitterCommandButton(litter, "litter_clean", "CLEAN", "mdi:broom"),
+            LitterCommandButton(litter, "litter_empty", "EMPTY", "mdi:delete-empty"),
+            LitterCommandButton(litter, "litter_leveling", "LEVELING", "mdi:waves"),
+            LitterCommandButton(litter, "litter_stop", "STOP", "mdi:stop-circle-outline"),
+            LitterCommandButton(litter, "litter_vacuum", "VACUUM", "mdi:air-purifier"),
+            LitterResetButton(litter, "litter_reset_cleaning", "cleaning"),
+            LitterResetButton(litter, "litter_reset_filter", "filter"),
         ]
     async_add_entities(entities)
 
@@ -54,3 +65,25 @@ class SoundButton(PetlibroEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.feeder.async_feed_audio()
+
+
+class LitterCommandButton(LitterEntity, ButtonEntity):
+    def __init__(self, litter, key: str, action: str, icon: str) -> None:
+        super().__init__(litter, key)
+        self._action = action
+        self._attr_icon = icon
+
+    async def async_press(self) -> None:
+        await self.litter.async_command(self._action)
+
+
+class LitterResetButton(LitterEntity, ButtonEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:restore"
+
+    def __init__(self, litter, key: str, what: str) -> None:
+        super().__init__(litter, key)
+        self._what = what
+
+    async def async_press(self) -> None:
+        await self.litter.async_reset(self._what)

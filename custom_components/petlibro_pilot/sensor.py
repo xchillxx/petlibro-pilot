@@ -21,7 +21,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import PetlibroConfigEntry
-from .entity import PetlibroEntity
+from .entity import LitterEntity, PetlibroEntity
+from .litter import LITTER_STATUS
 from .feeder import WetFeeder, describe_source
 from .schedule import Schedule, next_feeding
 
@@ -45,6 +46,17 @@ async def async_setup_entry(
             EatingTodaySensor(feeder, "eating_today"),
             BatterySensor(feeder, "battery"),
             WifiSensor(feeder, "wifi_rssi"),
+        ]
+    for litter in data.litters.values():
+        entities += [
+            LitterStatusSensor(litter, "litter_status"),
+            LitterVisitsSensor(litter, "litter_visits_today"),
+            LitterLastVisitSensor(litter, "litter_last_visit"),
+            LitterLastCleanSensor(litter, "litter_last_clean"),
+            LitterLevelSensor(litter, "litter_level"),
+            LitterDaysSensor(litter, "litter_cleaning_days", "remainingCleaningDays", "mdi:spray-bottle"),
+            LitterDaysSensor(litter, "litter_filter_days", "remainingReplacementDays", "mdi:air-filter"),
+            LitterDaysSensor(litter, "litter_mat_days", "remainingMatDays", "mdi:rug"),
         ]
     async_add_entities(entities)
 
@@ -198,3 +210,85 @@ class WifiSensor(PetlibroEntity, SensorEntity):
     def native_value(self) -> int | None:
         value = self.feeder.real.get("wifiRssi")
         return value if isinstance(value, int) else None
+
+
+class LitterStatusSensor(LitterEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = LITTER_STATUS
+    _attr_icon = "mdi:cat"
+
+    @property
+    def native_value(self) -> str:
+        return self.litter.status
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "meldung": self.litter.problem,
+            "geraet_status": self.litter.running_state,
+            "abfalleimer_voll": self.litter.bin_full,
+            "tuer_offen": self.litter.door_open,
+            "letzter_fehler": self.litter.last_error,
+        }
+
+
+class LitterVisitsSensor(LitterEntity, SensorEntity):
+    """Toilettengänge heute (laut Protokoll der Cloud)."""
+
+    _attr_icon = "mdi:paw"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    @property
+    def native_value(self) -> int:
+        return len(self.litter.visits_today)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"besuche": self.litter.visits_today[:20]}
+
+
+class LitterLastVisitSensor(LitterEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:paw"
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.litter.last_visit
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        visits = self.litter.visits
+        return visits[0] if visits else {}
+
+
+class LitterLastCleanSensor(LitterEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:broom"
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.litter.last_clean
+
+
+class LitterLevelSensor(LitterEntity, SensorEntity):
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:grain"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self) -> int | None:
+        return self.litter.litter_percent
+
+
+class LitterDaysSensor(LitterEntity, SensorEntity):
+    _attr_native_unit_of_measurement = UnitOfTime.DAYS
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, litter, key: str, field: str, icon: str) -> None:
+        super().__init__(litter, key)
+        self._field = field
+        self._attr_icon = icon
+
+    @property
+    def native_value(self) -> int | None:
+        return self.litter.days(self._field)

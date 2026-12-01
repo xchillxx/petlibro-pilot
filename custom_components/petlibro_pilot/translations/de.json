@@ -116,6 +116,27 @@
       },
       "sound": {
         "name": "Ton abspielen"
+      },
+      "litter_clean": {
+        "name": "Reinigen"
+      },
+      "litter_empty": {
+        "name": "Abfall leeren"
+      },
+      "litter_stop": {
+        "name": "Stopp"
+      },
+      "litter_vacuum": {
+        "name": "Luftreinigung"
+      },
+      "litter_reset_cleaning": {
+        "name": "Reinigungserinnerung zurücksetzen"
+      },
+      "litter_reset_filter": {
+        "name": "Filtererinnerung zurücksetzen"
+      },
+      "litter_leveling": {
+        "name": "Streu ebnen"
       }
     },
     "select": {
@@ -136,6 +157,12 @@
     "switch": {
       "schedules": {
         "name": "Zeitpläne aktiv"
+      },
+      "litter_deodorization": {
+        "name": "Geruchsneutralisierung"
+      },
+      "litter_auto_clean": {
+        "name": "Automatisch reinigen"
       }
     },
     "sensor": {
@@ -170,6 +197,36 @@
       },
       "eating_today": {
         "name": "Fresszeit heute"
+      },
+      "litter_visits_today": {
+        "name": "Toilettengänge heute"
+      },
+      "litter_last_visit": {
+        "name": "Letzter Toilettengang"
+      },
+      "litter_last_clean": {
+        "name": "Letzte Reinigung"
+      },
+      "litter_level": {
+        "name": "Streu-Füllstand"
+      },
+      "litter_cleaning_days": {
+        "name": "Reinigung fällig in"
+      },
+      "litter_filter_days": {
+        "name": "Filterwechsel in"
+      },
+      "litter_mat_days": {
+        "name": "Mattenwechsel in"
+      },
+      "litter_status": {
+        "name": "Status",
+        "state": {
+          "bereit": "Bereit",
+          "arbeitet": "Arbeitet",
+          "angehalten": "Angehalten",
+          "offline": "Offline"
+        }
       }
     },
     "binary_sensor": {
@@ -181,6 +238,15 @@
       },
       "door_blocked": {
         "name": "Deckel blockiert"
+      },
+      "litter_problem": {
+        "name": "Problem"
+      },
+      "litter_bin_full": {
+        "name": "Abfalleimer voll"
+      },
+      "litter_online": {
+        "name": "Online"
       }
     }
   },

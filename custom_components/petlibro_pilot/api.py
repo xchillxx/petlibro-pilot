@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from hashlib import md5
 import logging
+import uuid
 from typing import Any
 
 import aiohttp
@@ -183,6 +184,49 @@ class PetlibroApi:
 
     async def device_events(self, serial: str) -> Any:
         return await self.request("/data/event/deviceEventsV2", {"id": serial})
+
+    # --- Katzenklo --------------------------------------------------------
+
+    async def data_real_info(self, serial: str) -> dict:
+        data = await self.request("/data/data/realInfo", {"id": serial, "deviceSn": serial})
+        return data if isinstance(data, dict) else {}
+
+    async def attribute_settings(self, serial: str) -> dict:
+        data = await self.request(
+            "/device/setting/getAttributeSetting", {"id": serial, "deviceSn": serial}
+        )
+        return data if isinstance(data, dict) else {}
+
+    async def exec_command(self, serial: str, action: str) -> Any:
+        """CLEAN, EMPTY, LEVELING, STOP, VACUUM … (wie die App)."""
+        return await self.request(
+            "/device/device/execCmdService",
+            {"deviceSn": serial, "action": action, "requestId": uuid.uuid4().hex},
+        )
+
+    async def cleaning_reset(self, serial: str) -> Any:
+        return await self.request(
+            "/device/device/machineCleaningReset",
+            {"deviceSn": serial, "requestId": uuid.uuid4().hex, "timeout": 5000},
+        )
+
+    async def filter_reset(self, serial: str) -> Any:
+        return await self.request(
+            "/device/device/filterReset",
+            {"deviceSn": serial, "requestId": uuid.uuid4().hex, "timeout": 5000},
+        )
+
+    async def set_deodorization(self, serial: str, mode: str, on: bool) -> Any:
+        return await self.request(
+            "/device/setting/updateDeodorizationSetting",
+            {"deviceSn": serial, "deodorizationMode": mode, "deodorizationModeSwitch": on},
+        )
+
+    async def set_clean_mode(self, serial: str, mode: str, delay_sec: int) -> Any:
+        return await self.request(
+            "/device/setting/updateCleanModeSetting",
+            {"deviceSn": serial, "cleanMode": mode, "autoDelaySec": delay_sec},
+        )
 
     # --- Wet Feeder -------------------------------------------------------
 

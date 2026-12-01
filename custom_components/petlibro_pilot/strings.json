@@ -116,6 +116,27 @@
       },
       "sound": {
         "name": "Play sound"
+      },
+      "litter_clean": {
+        "name": "Clean"
+      },
+      "litter_empty": {
+        "name": "Empty waste"
+      },
+      "litter_stop": {
+        "name": "Stop"
+      },
+      "litter_vacuum": {
+        "name": "Air purifier"
+      },
+      "litter_reset_cleaning": {
+        "name": "Reset cleaning reminder"
+      },
+      "litter_reset_filter": {
+        "name": "Reset filter reminder"
+      },
+      "litter_leveling": {
+        "name": "Level litter"
       }
     },
     "select": {
@@ -136,6 +157,12 @@
     "switch": {
       "schedules": {
         "name": "Schedules active"
+      },
+      "litter_deodorization": {
+        "name": "Deodorization"
+      },
+      "litter_auto_clean": {
+        "name": "Auto clean"
       }
     },
     "sensor": {
@@ -170,6 +197,36 @@
       },
       "eating_today": {
         "name": "Eating time today"
+      },
+      "litter_visits_today": {
+        "name": "Toilet visits today"
+      },
+      "litter_last_visit": {
+        "name": "Last toilet visit"
+      },
+      "litter_last_clean": {
+        "name": "Last cleaning"
+      },
+      "litter_level": {
+        "name": "Litter level"
+      },
+      "litter_cleaning_days": {
+        "name": "Cleaning due in"
+      },
+      "litter_filter_days": {
+        "name": "Filter due in"
+      },
+      "litter_mat_days": {
+        "name": "Mat due in"
+      },
+      "litter_status": {
+        "name": "Status",
+        "state": {
+          "bereit": "Ready",
+          "arbeitet": "Working",
+          "angehalten": "Stopped",
+          "offline": "Offline"
+        }
       }
     },
     "binary_sensor": {
@@ -181,6 +238,15 @@
       },
       "door_blocked": {
         "name": "Lid blocked"
+      },
+      "litter_problem": {
+        "name": "Problem"
+      },
+      "litter_bin_full": {
+        "name": "Waste bin full"
+      },
+      "litter_online": {
+        "name": "Online"
       }
     }
   },
