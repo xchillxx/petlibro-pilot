@@ -121,7 +121,7 @@
         "name": "Clean"
       },
       "litter_empty": {
-        "name": "Empty waste"
+        "name": "Empty all litter"
       },
       "litter_stop": {
         "name": "Stop"

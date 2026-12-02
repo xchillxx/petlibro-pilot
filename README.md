@@ -40,7 +40,8 @@ Seit 0.4.0 wird auch das **PETLIBRO Luma Smart Litter Box** (PLLB001) eingebunde
 | `binary_sensor` Problem, Abfalleimer voll, Online | Anzeige; bei einem Problem gibt es eine HA-Benachrichtigung |
 | `sensor` Toilettengänge heute, Letzter Toilettengang, Letzte Reinigung, Streu-Füllstand | aus dem Protokoll der Cloud |
 | `sensor` Reinigung fällig in / Filterwechsel in / Mattenwechsel in | Tage |
-| `button` Reinigen, Abfall leeren, Streu ebnen, Luftreinigung, Stopp | wie in der App |
+| `button` Reinigen, Streu ebnen, Luftreinigung, Stopp | wie in der App („Reinigen“ siebt nur die Klumpen aus) |
+| `button` Streu komplett ausleeren | kippt **die ganze Streu** in den Abfallbehälter (zum Streuwechsel); unter Einstellungen, in der Karte nur nach zweitem Tippen, bei vollem oder fehlendem Abfallbehälter gesperrt |
 | `button` Reinigungs- / Filtererinnerung zurücksetzen | nach der Wartung |
 | `switch` Geruchsneutralisierung, Automatisch reinigen | Einstellungen |
 

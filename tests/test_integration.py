@@ -647,3 +647,13 @@ async def test_litter_visits_and_websocket(hass, fake_cloud, hass_ws_client):
     assert box["timeline"][0]["text"] == "neu"
     assert box["maintenance"]["filter"] == [2, 90]
 
+
+
+async def test_litter_empty_blocked_when_bin_full(hass, fake_cloud):
+    fake_cloud.litter_real["rubbishFullState"] = True
+    await setup_entry(hass)
+    entity = litter_id(hass, "button", "litter_empty")
+    assert er.async_get(hass).async_get(entity).entity_category == "config"
+    with pytest.raises(HomeAssistantError, match="abgelehnt"):
+        await hass.services.async_call("button", "press", {"entity_id": entity}, blocking=True)
+    assert ("cmd", "EMPTY") not in fake_cloud.calls

@@ -27,7 +27,7 @@ async def async_setup_entry(
     for litter in entry.runtime_data.litters.values():
         entities += [
             LitterCommandButton(litter, "litter_clean", "CLEAN", "mdi:broom"),
-            LitterCommandButton(litter, "litter_empty", "EMPTY", "mdi:delete-empty"),
+            LitterEmptyButton(litter, "litter_empty", "EMPTY", "mdi:delete-alert"),
             LitterCommandButton(litter, "litter_leveling", "LEVELING", "mdi:waves"),
             LitterCommandButton(litter, "litter_stop", "STOP", "mdi:stop-circle-outline"),
             LitterCommandButton(litter, "litter_vacuum", "VACUUM", "mdi:air-purifier"),
@@ -87,3 +87,9 @@ class LitterResetButton(LitterEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.litter.async_reset(self._what)
+
+
+class LitterEmptyButton(LitterCommandButton):
+    """Kippt die komplette Streu aus – nur bei den Einstellungen, nicht bei den Bedienknöpfen."""
+
+    _attr_entity_category = EntityCategory.CONFIG

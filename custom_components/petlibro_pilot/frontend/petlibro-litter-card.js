@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für das Katzenklo (Luma Smart Litter Box), Healthmirror-Stil. */
 
-const LITTER_CARD_VERSION = "0.4.1";
+const LITTER_CARD_VERSION = "0.4.2";
 
 const LSTATUS = {
   bereit: { label: "Bereit", color: "#3DED9E" },
@@ -183,6 +183,14 @@ const LITTER_STYLE = `
 .box svg { width:100%; max-width:260px; display:block; margin:0 auto; }
 .ctl { display:flex; flex-direction:column; gap:12px; }
 .grid4 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.grid3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+.grid3 .sec { white-space:nowrap; font-size:13px; padding:0 8px; gap:6px; }
+.grid3 .sec ha-icon { --mdc-icon-size:16px; }
+.danger { height:36px; border-radius:18px; border:1px dashed rgba(255,84,107,.45); background:transparent; color:rgba(255,140,155,.9);
+  font:600 13px var(--txt); cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; }
+.danger ha-icon { --mdc-icon-size:16px; }
+.danger.armed { background:linear-gradient(90deg, var(--red), var(--orange)); color:#fff; border:0; box-shadow:0 0 18px rgba(255,84,107,.45); }
+.danger:disabled { opacity:.4; cursor:default; }
 .swrow { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:16px; background:rgba(255,255,255,.035); font-size:14px; font-weight:600; }
 .swrow .d { font-size:12px; color:var(--ter); font-weight:500; }
 .strip { position:relative; height:34px; border-radius:12px; background:rgba(255,255,255,.04); margin:6px 0 14px; }
@@ -344,7 +352,9 @@ class PetlibroLitterCard extends HTMLElement {
   _banners(m) {
     const out = [];
     if (m.problem) {
-      const hint = m.binFull ? " – bitte den Abfalleimer leeren und wieder einsetzen." : "";
+      const hint = m.binFull
+        ? " – bitte den Abfalleimer leeren und wieder einsetzen. Ist er gar nicht voll: Beutel glatt einlegen und den Infrarot-Sensor an der Eimertür abwischen."
+        : "";
       out.push(`<div class="banner warn">⚠︎ ${lesc(m.problem)}${hint}${m.status === "angehalten" ? " Das Klo hat angehalten." : ""}</div>`);
     }
     if (m.status === "arbeitet") out.push(`<div class="banner info">Arbeitet gerade <b>${lesc(m.attr.geraet_status || "")}</b></div>`);
@@ -384,16 +394,29 @@ class PetlibroLitterCard extends HTMLElement {
         </div>
         <div class="ctl">
           <button class="main" data-act="press" data-key="litter_clean" ${disabled}>Jetzt reinigen</button>
-          <div class="grid4">
-            <button class="sec" data-act="press" data-key="litter_empty" ${disabled}><ha-icon icon="mdi:delete-empty"></ha-icon>Abfall leeren</button>
+          <div class="grid3">
             <button class="sec" data-act="press" data-key="litter_leveling" ${disabled}><ha-icon icon="mdi:waves"></ha-icon>Streu ebnen</button>
             <button class="sec" data-act="press" data-key="litter_vacuum" ${disabled}><ha-icon icon="mdi:air-purifier"></ha-icon>Luftreinigung</button>
             <button class="sec" data-act="press" data-key="litter_stop" ${disabled}><ha-icon icon="mdi:stop-circle-outline"></ha-icon>Stopp</button>
           </div>
           ${toggle("litter_auto_clean", m.auto, "Automatisch reinigen", "nach jedem Toilettengang")}
           ${toggle("litter_deodorization", m.deo, "Geruchsneutralisierung", lesc(this._st("litter_deodorization")?.attributes?.modus || ""))}
+          ${this._emptyButton(m)}
         </div>
       </div>`;
+  }
+
+  _emptyButton(m) {
+    // Kippt die KOMPLETTE Streu aus – nur mit zweitem Tippen, nie bei vollem Eimer.
+    const blocked = !m.online || m.binFull;
+    const armed = !blocked && this._armUntil > Date.now();
+    const label = m.binFull
+      ? "Streu komplett ausleeren – gesperrt, Eimer voll"
+      : armed
+        ? "Wirklich ALLE Streu ausleeren? Nochmal tippen"
+        : "Streu komplett ausleeren (Streuwechsel)";
+    return `<button class="danger ${armed ? "armed" : ""}" data-act="empty" data-key="litter_empty" ${blocked ? "disabled" : ""}>
+      <ha-icon icon="mdi:delete-alert"></ha-icon>${label}</button>`;
   }
 
   _today(m) {
@@ -478,6 +501,26 @@ class PetlibroLitterCard extends HTMLElement {
     if (!el || el.disabled) return;
     const id = this._box?.entities?.[el.dataset.key];
     if (!id) return;
+    if (el.dataset.act === "empty") {
+      if (!(this._armUntil > Date.now())) {
+        this._armUntil = Date.now() + 5000;
+        this._sig = "";
+        this._render();
+        clearTimeout(this._armTimer);
+        this._armTimer = setTimeout(() => {
+          this._armUntil = 0;
+          this._sig = "";
+          this._render();
+        }, 5000);
+        return;
+      }
+      this._armUntil = 0;
+      clearTimeout(this._armTimer);
+      this._sig = "";
+      await this._call("button", "press", { entity_id: id }, "Streu wird komplett ausgeleert");
+      this._render();
+      return;
+    }
     if (el.dataset.act === "press") {
       el.disabled = true;
       await this._call("button", "press", { entity_id: id }, `${el.textContent.trim() || "Befehl"} gesendet`);

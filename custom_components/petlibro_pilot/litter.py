@@ -35,7 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 # Befehle (execCmdService) mit Klartext für Meldungen
 COMMANDS = {
     "CLEAN": "Reinigen",
-    "EMPTY": "Abfall leeren",
+    # EMPTY kippt die komplette Streu in den Abfallbehälter (Streu wechseln)!
+    "EMPTY": "Streu komplett ausleeren",
     "LEVELING": "Streu ebnen",
     "STOP": "Stopp",
     "VACUUM": "Luftreinigung",
@@ -299,6 +300,10 @@ class LitterBox:
     async def async_command(self, action: str) -> None:
         if action not in COMMANDS:
             raise HomeAssistantError(f"Unbekannter Befehl {action}")
+        if action == "EMPTY" and (self.bin_full or not self.bin_in_place):
+            raise HomeAssistantError(
+                "Streu ausleeren abgelehnt: Der Abfallbehälter ist voll oder fehlt."
+            )
         try:
             await self.api.exec_command(self.serial, action)
             self.last_error = None
