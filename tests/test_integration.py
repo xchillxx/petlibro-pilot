@@ -123,15 +123,24 @@ async def test_open_service_and_rotate_guard(hass, fake_cloud):
         DOMAIN, "open_plate", {"device_id": device.id, "plate": 2, "duration": 5}, blocking=True
     )
     assert fake_cloud.calls == [("rotate", 1), ("open", 2)]
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(
-            DOMAIN, "rotate_to", {"device_id": device.id, "plate": 1}, blocking=True
-        )
+    # Drehen bei offenem Deckel: Fütterung läuft weiter, offene Kachel wechselt.
+    feeder = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.feeders[SN]
+    await hass.services.async_call(
+        DOMAIN, "rotate_to", {"device_id": device.id, "plate": 3}, blocking=True
+    )
+    assert fake_cloud.calls[2:] == [("rotate", 2)]
+    assert feeder.is_open and feeder.active["plate"] == 3
+    assert feeder.active["plates"] == [2, 3]
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id(hass, "button", "rotate")}, blocking=True
+    )
+    assert feeder.is_open and feeder.active["plate"] == 1
     # Neue Öffnung schließt die laufende zuerst.
     await hass.services.async_call(
         DOMAIN, "open_plate", {"device_id": device.id, "plate": 1, "duration": 5}, blocking=True
     )
-    assert fake_cloud.calls[2:] == [("close", 500), ("rotate", 2), ("rotate", 3), ("open", 1)]
+    assert fake_cloud.calls[-2:] == [("close", 500), ("open", 1)]
+    assert feeder.history[0]["plates"] == [2, 3, 1]
     await hass.services.async_call(DOMAIN, "close", {"device_id": device.id}, blocking=True)
     assert fake_cloud.calls[-1] == ("close", 501)
 

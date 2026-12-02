@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für das Katzenklo (Luma Smart Litter Box), Healthmirror-Stil. */
 
-const LITTER_CARD_VERSION = "0.4.2";
+const LITTER_CARD_VERSION = "0.4.3";
 
 const LSTATUS = {
   bereit: { label: "Bereit", color: "#3DED9E" },

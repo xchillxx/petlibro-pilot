@@ -10,7 +10,7 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 |---|---|
 | `select` Kachel | Kachel für „Kachel öffnen“ (1/2/3) |
 | `number` Öffnungsdauer | Minuten (1–720) für „Kachel öffnen“ |
-| `button` Kachel öffnen / Schließen / Eine Kachel weiterdrehen | Handbedienung |
+| `button` Kachel öffnen / Schließen / Eine Kachel weiterdrehen | Handbedienung; Weiterdrehen geht auch bei offenem Deckel (die nächste Kachel kommt unter die Öffnung, die Fütterung läuft weiter) |
 | `switch` Zeitpläne aktiv | alle Zeitpläne des Geräts an/aus |
 | `switch` Zeitplan *Name* | jeder Zeitplan einzeln an/aus |
 | `sensor` Status | geschlossen / dreht / öffnet / offen / schließt / fehler – mit Attribut `grund` (wer geöffnet hat) |

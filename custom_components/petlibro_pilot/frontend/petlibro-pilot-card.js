@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für den Polar Wet Food Feeder (Healthmirror-Stil). */
 
-const CARD_VERSION = "0.4.2";
+const CARD_VERSION = "0.4.3";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_SHORT = { mon: "Mo", tue: "Di", wed: "Mi", thu: "Do", fri: "Fr", sat: "Sa", sun: "So" };
 const TRAY_COLOR = { 1: "#4FDBF5", 2: "#9970FF", 3: "#B2F259" };
@@ -518,7 +518,7 @@ class PetlibroPilotCard extends HTMLElement {
         <span class="stepper"><button data-act="dstep" data-v="-1">−</button><input class="durin" type="number" min="1" max="720" value="${dur}"><button data-act="dstep" data-v="1">+</button></span></div></div>
       ${main}
       <div class="row2">
-        <button class="sec" data-act="rotate" ${open || busy || !m.online ? "disabled" : ""}><ha-icon icon="mdi:rotate-left"></ha-icon>Weiterdrehen</button>
+        <button class="sec" data-act="rotate" ${busy || !m.online ? "disabled" : ""}><ha-icon icon="mdi:rotate-left"></ha-icon>${open ? "Nächste Kachel" : "Weiterdrehen"}</button>
         <button class="sec" data-act="sound" ${!m.online ? "disabled" : ""}><ha-icon icon="mdi:bell-ring-outline"></ha-icon>Ton</button>
       </div>`;
   }

@@ -488,12 +488,13 @@ class WetFeeder:
         if plate not in PLATES:
             raise HomeAssistantError(f"Kachel {plate} gibt es nicht (1–3)")
         async with self._lock:
-            if self.active:
-                raise HomeAssistantError("Deckel ist offen – erst schließen, dann drehen")
+            # Auch bei offenem Deckel erlaubt: dann kommt die nächste Kachel unter die
+            # Öffnung, die Fütterung läuft weiter (wie „Teller drehen“ in der App).
             self.busy = "rotate"
             self._notify()
             try:
                 await self._rotate_to_locked(plate)
+                self._track_open_plate()
             except (PetlibroError, HomeAssistantError) as err:
                 self._fail(f"Drehen auf Kachel {plate} fehlgeschlagen: {err}", plate, "rotate")
                 raise HomeAssistantError(str(err)) from err
@@ -504,11 +505,37 @@ class WetFeeder:
 
     async def async_rotate_one(self) -> None:
         async with self._lock:
-            if self.active:
-                raise HomeAssistantError("Deckel ist offen – erst schließen, dann drehen")
-            await self.api.rotate_one(self.serial)
-            await _pause(ROTATE_POLL_SECONDS)
-            await self.coordinator.async_request_refresh()
+            self.busy = "rotate"
+            self._notify()
+            try:
+                before = await self._read_position()
+                await self.api.rotate_one(self.serial)
+                deadline = time.monotonic() + ROTATE_TIMEOUT_SECONDS
+                while True:
+                    await _pause(ROTATE_POLL_SECONDS)
+                    position = await self._read_position()
+                    if position != before or time.monotonic() >= deadline:
+                        break
+                self._track_open_plate()
+            except PetlibroError as err:
+                raise HomeAssistantError(f"Drehen fehlgeschlagen: {err}") from err
+            finally:
+                self.busy = None
+                await self.coordinator.async_request_refresh()
+                self._notify()
+
+    def _track_open_plate(self) -> None:
+        """Bei offenem Deckel: die jetzt vorne stehende Kachel als offene merken."""
+        if not self.active or self.plate_position is None:
+            return
+        if self.active.get("plate") == self.plate_position:
+            return
+        plates = list(self.active.get("plates") or [self.active.get("plate")])
+        plates.append(self.plate_position)
+        self.active["plates"] = [p for p in plates if p in PLATES]
+        self.active["plate"] = self.plate_position
+        self._save_state()
+        self._fire("rotated", self.plate_position, self.active.get("source") or "")
 
     # --- intern ----------------------------------------------------------------
 
@@ -611,6 +638,7 @@ class WetFeeder:
                     "opened_at": finished["opened_at"],
                     "closed_at": closed.isoformat(),
                     "plate": plate,
+                    "plates": finished.get("plates"),
                     "planned": finished.get("duration"),
                     "minutes": round((closed - opened).total_seconds() / 60, 1) if opened else None,
                     "source": finished.get("source"),
