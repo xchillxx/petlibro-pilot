@@ -71,7 +71,7 @@ const LITTER_STYLE = `
 .banner { border-radius:18px; padding:12px 16px; margin-bottom:16px; font-size:14px; font-weight:600; display:flex; gap:10px; align-items:center; }
 .banner.warn { background:linear-gradient(90deg, var(--red), var(--orange)); box-shadow:0 0 24px rgba(255,84,107,.35); }
 .banner.hint { background:linear-gradient(90deg, var(--orange), var(--yellow)); color:#1a1300; }
-.banner.info { background:rgba(61,237,158,.12); border:1px solid rgba(61,237,158,.45); color:#fff; font-weight:500; }
+.banner.info { display:block; line-height:1.45; background:rgba(61,237,158,.12); border:1px solid rgba(61,237,158,.45); color:#fff; font-weight:500; }
 .banner.info b { color:var(--green); font-weight:700; }
 .hero { display:grid; gap:18px; grid-template-columns:1fr; align-items:center; }
 @container (min-width: 640px) { .hero { grid-template-columns: minmax(240px, 1fr) 1fr; } }

@@ -4,7 +4,8 @@ const CARD_VERSION = "0.5.0";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_SHORT = { mon: "Mo", tue: "Di", wed: "Mi", thu: "Do", fri: "Fr", sat: "Sa", sun: "So" };
 const TRAY_COLOR = { 1: "#4FDBF5", 2: "#9970FF", 3: "#B2F259" };
-const DURATION_PRESETS = [5, 15, 30, 60, 120];
+const DURATION_PRESETS = [30, 60, 120];
+const DIALOG_PRESETS = [5, 15, 30, 60, 120];
 const STATUS = {
   geschlossen: { label: "Geschlossen", color: "rgba(255,255,255,.58)" },
   offen: { label: "Offen", color: "#3DED9E" },
@@ -94,6 +95,17 @@ function sector(cx, cy, r0, r1, a0, a1) {
   return `M${x0},${y0} A${r1},${r1} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${r0},${r0} 0 ${large} 0 ${x3},${y3} Z`;
 }
 
+function arc(cx, cy, r, a0, a1) {
+  // Kreisbogen im Uhrzeigersinn ab oben (Grad)
+  const p = (a) => {
+    const rad = ((a - 90) * Math.PI) / 180;
+    return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+  };
+  const [x0, y0] = p(a0);
+  const [x1, y1] = p(a1);
+  return `M${x0},${y0} A${r},${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1},${y1}`;
+}
+
 function polar(cx, cy, r, a) {
   const rad = ((a - 90) * Math.PI) / 180;
   return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
@@ -130,11 +142,11 @@ const STYLE = `
 .banner { border-radius:18px; padding:12px 16px; margin-bottom:16px; font-size:14px; font-weight:600; display:flex; gap:10px; align-items:center; }
 .banner.warn { background:linear-gradient(90deg, var(--red), var(--orange)); box-shadow:0 0 24px rgba(255,84,107,.35); }
 .banner.hint { background:linear-gradient(90deg, var(--orange), var(--yellow)); color:#1a1300; }
-.banner.info { background:rgba(61,237,158,.12); border:1px solid rgba(61,237,158,.45); color:#fff; font-weight:500; }
+.banner.info { display:block; line-height:1.45; background:rgba(61,237,158,.12); border:1px solid rgba(61,237,158,.45); color:#fff; font-weight:500; }
 .banner.info b { color:var(--green); font-weight:700; }
 .hero { display:grid; gap:18px; grid-template-columns:1fr; align-items:center; }
-@container (min-width: 640px) { .hero { grid-template-columns: minmax(240px, 1fr) 1fr; } }
-.feeder { width:100%; max-width:340px; margin:0 auto; display:block; overflow:visible; }
+@container (min-width: 640px) { .hero { grid-template-columns: minmax(300px, 1.25fr) 1fr; } }
+.feeder { width:100%; max-width:440px; margin:0 auto; display:block; overflow:visible; }
 .disc { transition: transform 1.2s cubic-bezier(.4,.1,.2,1); transform-origin:150px 150px; }
 .lbl { transition: transform 1.2s cubic-bezier(.4,.1,.2,1); }
 .lid { transition: transform .9s cubic-bezier(.4,.1,.2,1), opacity .9s; transform-origin:150px 150px; }
@@ -397,18 +409,20 @@ class PetlibroPilotCard extends HTMLElement {
     const sectors = [1, 2, 3]
       .map((k) => {
         const a = 180 + (k - 1) * 120;
-        const [lx, ly] = polar(150, 150, 80, a);
+        const [lx, ly] = polar(150, 150, 95, a);
+        // Schalen lückenlos (je 120°), einheitliche dunkle Trennfugen über den Rand
         return `<g class="tray" data-k="${k}">
-            <path class="tpath" d="${sector(150, 150, 46, 114, a - 57, a + 57)}" />
+            <path class="tpath" d="${sector(150, 150, 58, 128, a - 60, a + 60)}" stroke="#0b0d18" stroke-width="3" stroke-linejoin="round"/>
+            <path class="tedge" d="${arc(150, 150, 125, a - 56, a + 56)}" fill="none" stroke-width="3.5" stroke-linecap="round" opacity="0"/>
             <g class="lbl" data-k="${k}" style="transform-origin:${lx}px ${ly}px">
-              <text x="${lx}" y="${ly - 10}" text-anchor="middle" class="tnum" font-family="ui-rounded, system-ui" font-weight="700" font-size="28">${k}</text>
-              <text x="${lx}" y="${ly + 8}" text-anchor="middle" class="teat" font-family="ui-rounded, system-ui" font-weight="700" font-size="12" fill="#B2F259"></text>
-              <text x="${lx}" y="${ly + 22}" text-anchor="middle" class="tnext" font-family="ui-rounded, system-ui" font-weight="600" font-size="10" fill="rgba(255,255,255,.55)"></text>
+              <text x="${lx}" y="${ly - 12}" text-anchor="middle" class="tnum" font-family="ui-rounded, system-ui" font-weight="700" font-size="26">${k}</text>
+              <text x="${lx}" y="${ly + 6}" text-anchor="middle" class="teat" font-family="ui-rounded, system-ui" font-weight="700" font-size="13" fill="#B2F259"></text>
+              <text x="${lx}" y="${ly + 20}" text-anchor="middle" class="tnext" font-family="ui-rounded, system-ui" font-weight="600" font-size="10" fill="rgba(255,255,255,.55)"></text>
             </g>
           </g>`;
       })
       .join("");
-    const lid = sector(150, 150, 44, 118, 180 - 62, 180 + 62);
+    const lid = sector(150, 150, 56, 131, 180 - 61, 180 + 61);
     return `
       <div class="head">
         <div><div class="over"></div><div class="title"></div></div>
@@ -429,13 +443,12 @@ class PetlibroPilotCard extends HTMLElement {
                     <stop offset="0%" stop-color="#2a2f4a"/><stop offset="100%" stop-color="#151827"/>
                   </linearGradient>
                 </defs>
-                <circle cx="150" cy="150" r="142" fill="url(#body)" stroke="rgba(255,255,255,.14)" stroke-width="1.5"/>
-                <circle cx="150" cy="150" r="122" fill="rgba(0,0,0,.25)" stroke="rgba(255,255,255,.06)"/>
+                <circle cx="150" cy="150" r="147" fill="url(#body)" stroke="rgba(255,255,255,.14)" stroke-width="1.5"/>
+                <circle cx="150" cy="150" r="133" fill="#0b0d18" stroke="rgba(255,255,255,.06)"/>
                 <g class="disc">${sectors}</g>
                 <g class="lid"><path d="${lid}" fill="url(#lidg)" stroke="rgba(255,255,255,.18)" stroke-width="1"/>
-                  <text class="lidtxt" x="150" y="252" text-anchor="middle" font-size="10" font-weight="700" letter-spacing="1.5" fill="rgba(255,255,255,.5)">DECKEL ZU</text></g>
-                <path d="M118,282 Q150,292 182,282" stroke="rgba(255,255,255,.35)" stroke-width="3" fill="none" stroke-linecap="round"/>
-                <circle cx="150" cy="150" r="46" fill="#0b0d18" stroke="rgba(255,255,255,.12)"/>
+                  <text class="lidtxt" x="150" y="262" text-anchor="middle" font-size="10" font-weight="700" letter-spacing="1.5" fill="rgba(255,255,255,.5)">DECKEL ZU</text></g>
+                <circle cx="150" cy="150" r="52" fill="#0b0d18" stroke="rgba(255,255,255,.12)"/>
                 <circle class="ring" cx="150" cy="150" r="52" fill="none" stroke="#3DED9E" stroke-width="5" stroke-linecap="round"
                   transform="rotate(-90 150 150)" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
                 <text class="hubtop" x="150" y="143" text-anchor="middle" font-size="10" font-weight="700" letter-spacing="1.2" fill="rgba(255,255,255,.55)"></text>
@@ -499,11 +512,12 @@ class PetlibroPilotCard extends HTMLElement {
       const k = Number(g.dataset.k);
       const front = k === pos;
       const path = g.querySelector(".tpath");
+      const edge = g.querySelector(".tedge");
       const col = TRAY_COLOR[k];
-      path.setAttribute("fill", front && open ? "rgba(61,237,158,.28)" : `${col}${front ? "33" : "1A"}`);
-      path.setAttribute("stroke", front && open ? "#3DED9E" : `${col}${front ? "CC" : "55"}`);
-      path.setAttribute("stroke-width", front ? "2" : "1");
-      g.classList.toggle("glow", front && open);
+      path.setAttribute("fill", front && open ? "rgba(61,237,158,.26)" : `${col}${front ? "30" : "18"}`);
+      edge.setAttribute("stroke", front && open ? "#3DED9E" : col);
+      edge.setAttribute("opacity", front ? "1" : "0.35");
+      edge.classList.toggle("glow", front && open);
       g.classList.toggle("spin", front && busy);
       const lbl = g.querySelector(".lbl");
       lbl.style.transform = `rotate(${-target}deg)`;
@@ -837,7 +851,7 @@ class PetlibroPilotCard extends HTMLElement {
     const plates = [1, 2, 3]
       .map((k) => `<button class="chip ${d.plate === k ? "on" : ""}" data-act="d-plate" data-v="${k}"><span class="sw" style="background:${TRAY_COLOR[k]}"></span>Kachel ${k}</button>`)
       .join("");
-    const durs = DURATION_PRESETS.map((v) => `<button class="chip ${d.duration === v ? "on" : ""}" data-act="d-dur" data-v="${v}">${v < 60 ? v + " min" : v / 60 + " h"}</button>`).join("");
+    const durs = DIALOG_PRESETS.map((v) => `<button class="chip ${d.duration === v ? "on" : ""}" data-act="d-dur" data-v="${v}">${v < 60 ? v + " min" : v / 60 + " h"}</button>`).join("");
     const modal = document.createElement("div");
     modal.className = "modal";
     modal.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">
