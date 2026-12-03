@@ -94,6 +94,13 @@ def describe_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
                     "eating_today_min": feeder.eating_today_min,
                     "eating_count_today": feeder.eating_count_today,
                     "active_eaten_s": feeder.active_eaten_seconds,
+                    "trays": {
+                        str(p): {
+                            "eaten_s": feeder.tray_eaten_seconds(p),
+                            "refilled_at": feeder.tray_refilled.get(p),
+                        }
+                        for p in (1, 2, 3)
+                    },
                     "manual_plate": feeder.manual_plate,
                     "manual_duration": feeder.manual_duration,
                 }

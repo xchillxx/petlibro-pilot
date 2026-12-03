@@ -666,3 +666,37 @@ async def test_litter_empty_blocked_when_bin_full(hass, fake_cloud):
     with pytest.raises(HomeAssistantError, match="abgelehnt"):
         await hass.services.async_call("button", "press", {"entity_id": entity}, blocking=True)
     assert ("cmd", "EMPTY") not in fake_cloud.calls
+
+
+async def test_tray_eaten_since_refill(hass, fake_cloud, freezer):
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    freezer.tick(timedelta(minutes=2))
+    fake_cloud.ate("01m05s")
+    freezer.tick(timedelta(minutes=1))
+    await feeder.async_rotate_to(2)  # bei offenem Deckel weiter
+    freezer.tick(timedelta(minutes=2))
+    fake_cloud.ate("30s")
+    await _poll(hass, entry)
+    # läuft noch: live zugeordnet
+    assert feeder.tray_eaten_seconds(1) == 65
+    assert feeder.tray_eaten_seconds(2) == 30
+    freezer.tick(timedelta(minutes=1))
+    await feeder.async_close(source="knopf")
+    await _poll(hass, entry)
+    assert feeder.history[0]["eaten_by_plate"] == {"1": 65, "2": 30}
+    assert hass.states.get(entity_id(hass, "sensor", "tray_1_eaten")).state == "1.1"
+    # Schale 1 neu befüllt → zählt wieder ab 0, Schale 2 unverändert
+    freezer.tick(timedelta(minutes=1))
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id(hass, "button", "refill_1")}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id(hass, "sensor", "tray_1_eaten")).state == "0.0"
+    assert hass.states.get(entity_id(hass, "sensor", "tray_2_eaten")).state == "0.5"
+    assert hass.states.get(entity_id(hass, "sensor", "tray_1_eaten")).attributes["befuellt_um"]
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id(hass, "button", "refill_all")}, blocking=True
+    )
+    assert feeder.tray_eaten_seconds(2) == 0

@@ -44,6 +44,7 @@ async def async_setup_entry(
             CloseAtSensor(feeder, "close_at"),
             LastFeedingSensor(feeder, "last_feeding"),
             EatingTodaySensor(feeder, "eating_today"),
+            *(TraySensor(feeder, f"tray_{p}_eaten", p) for p in (1, 2, 3)),
             BatterySensor(feeder, "battery"),
             WifiSensor(feeder, "wifi_rssi"),
         ]
@@ -292,3 +293,25 @@ class LitterDaysSensor(LitterEntity, SensorEntity):
     @property
     def native_value(self) -> int | None:
         return self.litter.days(self._field)
+
+
+class TraySensor(PetlibroEntity, SensorEntity):
+    """Fresszeit aus einer Schale seit dem letzten Befüllen (Minuten)."""
+
+    _attr_icon = "mdi:bowl-mix"
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+
+    def __init__(self, feeder: WetFeeder, key: str, plate: int) -> None:
+        super().__init__(feeder, key)
+        self._plate = plate
+
+    @property
+    def native_value(self) -> float:
+        return round(self.feeder.tray_eaten_seconds(self._plate) / 60, 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "sekunden": self.feeder.tray_eaten_seconds(self._plate),
+            "befuellt_um": self.feeder.tray_refilled.get(self._plate),
+        }

@@ -135,6 +135,8 @@ class WetFeeder:
         self._finished_ids: list[Any] = []
         # Bis hierhin sind Deckel-Ereignisse des Protokolls bereits verarbeitet
         self._handled_until: datetime | None = None
+        # Wann jede Schale zuletzt neu befüllt wurde (ISO, UTC); None = unbekannt
+        self.tray_refilled: dict[int, str | None] = dict.fromkeys(PLATES)
 
     # --- Zustand aus der Cloud -------------------------------------------------
 
@@ -315,6 +317,8 @@ class WetFeeder:
                 "opened_at": finished.get("opened_at"),
                 "closed_at": closed.isoformat(),
                 "plate": finished.get("plate"),
+                "plates": finished.get("plates"),
+                "plate_changes": finished.get("plate_changes"),
                 "planned": finished.get("duration"),
                 "minutes": round((closed - opened).total_seconds() / 60, 1) if opened else None,
                 "source": finished.get("source"),
@@ -327,7 +331,7 @@ class WetFeeder:
         self._fire("closed", finished.get("plate"), closed_by)
 
     def _update_history_eaten(self) -> None:
-        """Fresszeit je Mahlzeit nachtragen, solange das Protokoll sie enthält."""
+        """Fresszeit je Mahlzeit (und je Schale) nachtragen, solange das Protokoll reicht."""
         records = self.records
         if not records:
             return
@@ -340,11 +344,44 @@ class WetFeeder:
             if item.get("error") or not opened or not closed or opened < oldest:
                 continue
             eaten = records_mod.eaten_between(visits, opened, closed + EATING_AFTER_CLOSE)
-            if item.get("eaten_s") != eaten:
+            by_plate = _eaten_by_plate(item, visits, closed + EATING_AFTER_CLOSE)
+            if item.get("eaten_s") != eaten or item.get("eaten_by_plate") != by_plate:
                 item["eaten_s"] = eaten
+                item["eaten_by_plate"] = by_plate
                 changed = True
         if changed:
             self._save_state()
+
+    # --- Fresszeit je Schale seit dem Befüllen -----------------------------------
+
+    def tray_eaten_seconds(self, plate: int) -> int:
+        """Sekunden, die aus dieser Schale seit dem letzten Befüllen gefressen wurden."""
+        # Nie als befüllt markiert: ab heute 0 Uhr zählen.
+        since = dt_util.parse_datetime(self.tray_refilled.get(plate) or "") or dt_util.start_of_local_day()
+        items = list(self.history)
+        if self.active and self.active.get("opened_at"):
+            visits = records_mod.eating_visits(self.records)
+            items.insert(0, {**self.active, "eaten_by_plate": _eaten_by_plate(self.active, visits, None)})
+        total = 0
+        for item in items:
+            if item.get("error"):
+                continue
+            opened = dt_util.parse_datetime(item.get("opened_at") or "")
+            if not opened or (since and opened < since):
+                continue
+            by_plate = item.get("eaten_by_plate")
+            if by_plate is None and item.get("eaten_s") and item.get("plate") in PLATES:
+                by_plate = {str(item["plate"]): item["eaten_s"]}
+            total += int((by_plate or {}).get(str(plate), 0))
+        return total
+
+    def mark_refilled(self, plate: int | None) -> None:
+        """Schale(n) als neu befüllt merken; die Fresszeit dieser Schale beginnt bei 0."""
+        now = dt_util.utcnow().isoformat()
+        for p in PLATES if plate is None else (plate,):
+            self.tray_refilled[p] = now
+        self._fire("refilled", plate, "knopf")
+        self.save()
 
     def _log_cloud(self) -> None:
         real, plan, extra = self.real, self.plan, self.extra
@@ -391,6 +428,7 @@ class WetFeeder:
             "manual_duration": self.manual_duration,
             "history": self.history,
             "cloud_log": self.cloud_log,
+            "tray_refilled": {str(p): v for p, v in self.tray_refilled.items()},
         }
 
     async def async_restore(self, saved: dict | None) -> None:
@@ -406,6 +444,9 @@ class WetFeeder:
             self.history = saved["history"][:HISTORY_LENGTH]
         if isinstance(saved.get("cloud_log"), list):
             self.cloud_log = saved["cloud_log"][:CLOUD_LOG_LENGTH]
+        for key, value in (saved.get("tray_refilled") or {}).items():
+            if key.isdigit() and int(key) in PLATES and isinstance(value, str):
+                self.tray_refilled[int(key)] = value
         active = saved.get("active")
         if not active:
             return
@@ -533,6 +574,9 @@ class WetFeeder:
         plates = list(self.active.get("plates") or [self.active.get("plate")])
         plates.append(self.plate_position)
         self.active["plates"] = [p for p in plates if p in PLATES]
+        changes = list(self.active.get("plate_changes") or [])
+        changes.append([dt_util.utcnow().isoformat(), self.plate_position])
+        self.active["plate_changes"] = changes
         self.active["plate"] = self.plate_position
         self._save_state()
         self._fire("rotated", self.plate_position, self.active.get("source") or "")
@@ -639,6 +683,7 @@ class WetFeeder:
                     "closed_at": closed.isoformat(),
                     "plate": plate,
                     "plates": finished.get("plates"),
+                    "plate_changes": finished.get("plate_changes"),
                     "planned": finished.get("duration"),
                     "minutes": round((closed - opened).total_seconds() / 60, 1) if opened else None,
                     "source": finished.get("source"),
@@ -700,3 +745,29 @@ class WetFeeder:
     def _notify(self) -> None:
         self.coordinator.async_update_listeners()
 
+
+
+def _eaten_by_plate(
+    item: dict[str, Any], visits: list[tuple[datetime, int]], end: datetime | None
+) -> dict[str, int]:
+    """Fressbesuche einer Öffnung den Schalen zuordnen (Drehen bei offenem Deckel)."""
+    opened = dt_util.parse_datetime(item.get("opened_at") or "")
+    if not opened:
+        return {}
+    plates = item.get("plates") or [item.get("plate")]
+    timeline: list[tuple[datetime, Any]] = [(opened, plates[0])]
+    for stamp, plate in item.get("plate_changes") or []:
+        at = dt_util.parse_datetime(stamp)
+        if at:
+            timeline.append((at, plate))
+    result: dict[str, int] = {}
+    for at, seconds in visits:
+        if at < opened or (end is not None and at > end):
+            continue
+        plate = timeline[0][1]
+        for change_at, change_plate in timeline:
+            if change_at <= at:
+                plate = change_plate
+        if plate in PLATES:
+            result[str(plate)] = result.get(str(plate), 0) + seconds
+    return result

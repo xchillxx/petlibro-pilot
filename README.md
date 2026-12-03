@@ -15,6 +15,8 @@ Der Gerätezeitplan in der Petlibro-App ist datumsbasiert und muss nach drei Mah
 | `switch` Zeitplan *Name* | jeder Zeitplan einzeln an/aus |
 | `sensor` Status | geschlossen / dreht / öffnet / offen / schließt / fehler – mit Attribut `grund` (wer geöffnet hat) |
 | `sensor` Fresszeit heute | Minuten laut Petlibro-Cloud, Attribut `besuche` (Uhrzeit, Sekunden) |
+| `sensor` Schale 1/2/3 gefressen seit Befüllung | Minuten je Schale (Fressbesuche werden der Schale zugeordnet, die gerade offen war – auch nach „Nächste Kachel“), Attribut `befuellt_um` |
+| `button` Schale 1/2/3 neu befüllt, Alle Schalen neu befüllt | setzt die Fresszeit der Schale auf 0 (ohne Markierung zählt sie ab 0 Uhr) |
 | `sensor` Aktuelle Kachel, Nächste Fütterung, Schließt um, Akku, WLAN | Anzeige |
 | `binary_sensor` Deckel offen, Online, Deckel blockiert | Anzeige |
 

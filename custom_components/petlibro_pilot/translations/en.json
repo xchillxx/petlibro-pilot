@@ -137,6 +137,18 @@
       },
       "litter_leveling": {
         "name": "Level litter"
+      },
+      "refill_all": {
+        "name": "All trays refilled"
+      },
+      "refill_1": {
+        "name": "Tray 1 refilled"
+      },
+      "refill_2": {
+        "name": "Tray 2 refilled"
+      },
+      "refill_3": {
+        "name": "Tray 3 refilled"
       }
     },
     "select": {
@@ -227,6 +239,15 @@
           "angehalten": "Stopped",
           "offline": "Offline"
         }
+      },
+      "tray_1_eaten": {
+        "name": "Tray 1 eaten since refill"
+      },
+      "tray_2_eaten": {
+        "name": "Tray 2 eaten since refill"
+      },
+      "tray_3_eaten": {
+        "name": "Tray 3 eaten since refill"
       }
     },
     "binary_sensor": {

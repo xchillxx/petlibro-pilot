@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für den Polar Wet Food Feeder (Healthmirror-Stil). */
 
-const CARD_VERSION = "0.4.3";
+const CARD_VERSION = "0.5.0";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_SHORT = { mon: "Mo", tue: "Di", wed: "Mi", thu: "Do", fri: "Fr", sat: "Sa", sun: "So" };
 const TRAY_COLOR = { 1: "#4FDBF5", 2: "#9970FF", 3: "#B2F259" };
@@ -46,6 +46,15 @@ function eatText(sec) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return s ? `${m} min ${s} s` : `${m} min`;
+}
+
+function eatShort(sec) {
+  if (sec == null) return "";
+  if (sec === 0) return "0 min";
+  if (sec < 60) return `${sec} s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s ? `${m}:${String(s).padStart(2, "0")}` : `${m} min`;
 }
 
 function sinceText(ms) {
@@ -339,6 +348,14 @@ class PetlibroPilotCard extends HTMLElement {
       wifi: this._st("wifi_rssi")?.state,
       schedules,
       history: hist,
+      trays: Object.fromEntries(
+        [1, 2, 3].map((k) => {
+          const st = this._st(`tray_${k}_eaten`);
+          const sec = st ? Number(st.attributes?.sekunden ?? Math.round(Number(st.state) * 60)) : d.trays?.[k]?.eaten_s;
+          const at = st ? st.attributes?.befuellt_um : d.trays?.[k]?.refilled_at;
+          return [k, Number.isFinite(sec) ? { sec, refilled: at ? new Date(at) : null } : null];
+        })
+      ),
     };
   }
 
@@ -384,8 +401,9 @@ class PetlibroPilotCard extends HTMLElement {
         return `<g class="tray" data-k="${k}">
             <path class="tpath" d="${sector(150, 150, 46, 114, a - 57, a + 57)}" />
             <g class="lbl" data-k="${k}" style="transform-origin:${lx}px ${ly}px">
-              <text x="${lx}" y="${ly - 4}" text-anchor="middle" class="tnum" font-family="ui-rounded, system-ui" font-weight="700" font-size="30">${k}</text>
-              <text x="${lx}" y="${ly + 16}" text-anchor="middle" class="tnext" font-family="ui-rounded, system-ui" font-weight="600" font-size="11" fill="rgba(255,255,255,.6)"></text>
+              <text x="${lx}" y="${ly - 10}" text-anchor="middle" class="tnum" font-family="ui-rounded, system-ui" font-weight="700" font-size="28">${k}</text>
+              <text x="${lx}" y="${ly + 8}" text-anchor="middle" class="teat" font-family="ui-rounded, system-ui" font-weight="700" font-size="12" fill="#B2F259"></text>
+              <text x="${lx}" y="${ly + 22}" text-anchor="middle" class="tnext" font-family="ui-rounded, system-ui" font-weight="600" font-size="10" fill="rgba(255,255,255,.55)"></text>
             </g>
           </g>`;
       })
@@ -491,6 +509,8 @@ class PetlibroPilotCard extends HTMLElement {
       lbl.style.transform = `rotate(${-target}deg)`;
       g.querySelector(".tnum").setAttribute("fill", front && open ? "#3DED9E" : col);
       g.querySelector(".tnext").textContent = nextByTray[k] || "";
+      const tr = m.trays[k];
+      g.querySelector(".teat").textContent = tr ? `${eatShort(tr.sec)} gefr.` : "";
     });
     r.querySelector(".lid").classList.toggle("open", open);
     r.querySelector(".lidtxt").textContent = m.pos ? `KACHEL ${m.pos} · DECKEL ${open ? "OFFEN" : "ZU"}` : `DECKEL ${open ? "OFFEN" : "ZU"}`;
@@ -520,7 +540,14 @@ class PetlibroPilotCard extends HTMLElement {
       <div class="row2">
         <button class="sec" data-act="rotate" ${busy || !m.online ? "disabled" : ""}><ha-icon icon="mdi:rotate-left"></ha-icon>${open ? "Nächste Kachel" : "Weiterdrehen"}</button>
         <button class="sec" data-act="sound" ${!m.online ? "disabled" : ""}><ha-icon icon="mdi:bell-ring-outline"></ha-icon>Ton</button>
-      </div>`;
+      </div>
+      <div><div class="lab">Neu befüllt</div><div class="chips">${[1, 2, 3]
+        .map((k) => {
+          const tr = m.trays[k];
+          const tip = tr?.refilled ? `befüllt ${dayLabel(tr.refilled)} ${hm(tr.refilled)}` : "noch nie markiert – zählt ab heute 0 Uhr";
+          return `<button class="chip" data-act="refill" data-v="${k}" title="${tip}"><span class="sw" style="background:${TRAY_COLOR[k]}"></span>Schale ${k}</button>`;
+        })
+        .join("")}<button class="chip" data-act="refill" data-v="all">Alle</button></div></div>`;
   }
 
   _renderNext(m) {
@@ -762,6 +789,12 @@ class PetlibroPilotCard extends HTMLElement {
         return this._call("button", "press", { entity_id: e.rotate }, "Dreht eine Kachel weiter …");
       case "sound":
         return this._call("button", "press", { entity_id: e.sound }, "Ton wird abgespielt");
+      case "refill": {
+        const v = btn.dataset.v;
+        const id = e[v === "all" ? "refill_all" : `refill_${v}`];
+        if (!id) return;
+        return this._call("button", "press", { entity_id: id }, v === "all" ? "Alle Schalen neu befüllt" : `Schale ${v} neu befüllt`);
+      }
       case "master":
         return this._call("switch", "toggle", { entity_id: e.schedules });
       case "toggle":

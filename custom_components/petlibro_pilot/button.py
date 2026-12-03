@@ -23,6 +23,8 @@ async def async_setup_entry(
             CloseButton(feeder, "close"),
             RotateButton(feeder, "rotate"),
             SoundButton(feeder, "sound"),
+            RefillButton(feeder, "refill_all", None),
+            *(RefillButton(feeder, f"refill_{p}", p) for p in (1, 2, 3)),
         ]
     for litter in entry.runtime_data.litters.values():
         entities += [
@@ -93,3 +95,16 @@ class LitterEmptyButton(LitterCommandButton):
     """Kippt die komplette Streu aus – nur bei den Einstellungen, nicht bei den Bedienknöpfen."""
 
     _attr_entity_category = EntityCategory.CONFIG
+
+
+class RefillButton(PetlibroEntity, ButtonEntity):
+    """Schale neu befüllt: Fresszeit dieser Schale beginnt wieder bei 0."""
+
+    _attr_icon = "mdi:bowl-mix-outline"
+
+    def __init__(self, feeder, key: str, plate: int | None) -> None:
+        super().__init__(feeder, key)
+        self._plate = plate
+
+    async def async_press(self) -> None:
+        self.feeder.mark_refilled(self._plate)

@@ -137,6 +137,18 @@
       },
       "litter_leveling": {
         "name": "Streu ebnen"
+      },
+      "refill_all": {
+        "name": "Alle Schalen neu befüllt"
+      },
+      "refill_1": {
+        "name": "Schale 1 neu befüllt"
+      },
+      "refill_2": {
+        "name": "Schale 2 neu befüllt"
+      },
+      "refill_3": {
+        "name": "Schale 3 neu befüllt"
       }
     },
     "select": {
@@ -227,6 +239,15 @@
           "angehalten": "Angehalten",
           "offline": "Offline"
         }
+      },
+      "tray_1_eaten": {
+        "name": "Schale 1 gefressen seit Befüllung"
+      },
+      "tray_2_eaten": {
+        "name": "Schale 2 gefressen seit Befüllung"
+      },
+      "tray_3_eaten": {
+        "name": "Schale 3 gefressen seit Befüllung"
       }
     },
     "binary_sensor": {
