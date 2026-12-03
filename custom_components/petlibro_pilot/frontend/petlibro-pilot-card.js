@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für den Polar Wet Food Feeder (Healthmirror-Stil). */
 
-const CARD_VERSION = "0.5.0";
+const CARD_VERSION = "0.5.1";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_SHORT = { mon: "Mo", tue: "Di", wed: "Mi", thu: "Do", fri: "Fr", sat: "Sa", sun: "So" };
 const TRAY_COLOR = { 1: "#4FDBF5", 2: "#9970FF", 3: "#B2F259" };
@@ -447,7 +447,8 @@ class PetlibroPilotCard extends HTMLElement {
                 <circle cx="150" cy="150" r="133" fill="#0b0d18" stroke="rgba(255,255,255,.06)"/>
                 <g class="disc">${sectors}</g>
                 <g class="lid"><path d="${lid}" fill="url(#lidg)" stroke="rgba(255,255,255,.18)" stroke-width="1"/>
-                  <text class="lidtxt" x="150" y="262" text-anchor="middle" font-size="10" font-weight="700" letter-spacing="1.5" fill="rgba(255,255,255,.5)">DECKEL ZU</text></g>
+                  <text class="lidtxt" x="150" y="244" text-anchor="middle" font-size="10" font-weight="700" letter-spacing="1.5" fill="rgba(255,255,255,.5)">DECKEL ZU</text>
+                  <text class="lideat" x="150" y="263" text-anchor="middle" font-family="ui-rounded, system-ui" font-size="13" font-weight="700" fill="#B2F259"></text></g>
                 <circle cx="150" cy="150" r="52" fill="#0b0d18" stroke="rgba(255,255,255,.12)"/>
                 <circle class="ring" cx="150" cy="150" r="52" fill="none" stroke="#3DED9E" stroke-width="5" stroke-linecap="round"
                   transform="rotate(-90 150 150)" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
@@ -528,6 +529,10 @@ class PetlibroPilotCard extends HTMLElement {
     });
     r.querySelector(".lid").classList.toggle("open", open);
     r.querySelector(".lidtxt").textContent = m.pos ? `KACHEL ${m.pos} · DECKEL ${open ? "OFFEN" : "ZU"}` : `DECKEL ${open ? "OFFEN" : "ZU"}`;
+    // Der Deckel verdeckt die Beschriftung der vorderen Schale – Werte darauf wiederholen.
+    const ft = m.trays[pos];
+    const parts = [ft ? `${eatShort(ft.sec)} gefr.` : "", nextByTray[pos] ? `nächste ${nextByTray[pos]}` : ""].filter(Boolean);
+    r.querySelector(".lideat").textContent = parts.join(" · ");
   }
 
   _renderControls(m) {
