@@ -19,6 +19,9 @@ class FakeCloud:
         self.running = "IDLE"
         self.records = []  # Arbeitsprotokoll, beliebige Reihenfolge
         self.work_error = False
+        self.plan_none = False  # Cloud liefert manualFeedId None statt Platzhalter
+        self.open_timeout = False  # manualFeedNow läuft in Zeitüberschreitung, Gerät öffnet trotzdem
+        self.stop_ignored = False  # stopFeedNow ohne Fehler, Deckel bleibt aber offen
         self.devices = [
             {"deviceSn": "AF0001", "productName": "Polar Wet Food Feeder",
              "productIdentifier": "PLAF109", "name": "Katzen-Bar", "online": True,
@@ -97,7 +100,8 @@ class FakeApi:
     async def wet_plan(self, serial):
         # Wie die echte Cloud: Platzhalter 666666666, wenn nichts offen ist.
         return {"templateName": None,
-                "manualFeedId": CLOUD.feed_id if CLOUD.feed_id is not None else 666666666,
+                "manualFeedId": CLOUD.feed_id if CLOUD.feed_id is not None
+                else (None if CLOUD.plan_none else 666666666),
                 "plan": CLOUD.plan_entries}
 
     async def grain_status(self, serial):
@@ -143,9 +147,12 @@ class FakeApi:
 
     async def manual_feed_now(self, serial, plate):
         CLOUD.calls.append(("open", CLOUD.position))
+        CLOUD.door_open()
+        if CLOUD.open_timeout:
+            from custom_components.petlibro_pilot.api import PetlibroError
+            raise PetlibroError("/device/wetFeedingPlan/manualFeedNow: TimeoutError")
         CLOUD.feed_id = CLOUD.next_feed_id
         CLOUD.next_feed_id += 1
-        CLOUD.door_open()
         return None
 
     async def stop_feed_now(self, serial, feed_id):
@@ -157,7 +164,8 @@ class FakeApi:
         assert feed_id == (CLOUD.feed_id if CLOUD.feed_id is not None else 666666666)
         CLOUD.calls.append(("close", feed_id))
         CLOUD.feed_id = None
-        CLOUD.door_closed()
+        if not CLOUD.stop_ignored:
+            CLOUD.door_closed()
 
     async def rotate_one(self, serial):
         CLOUD.calls.append(("rotate", CLOUD.position))

@@ -109,13 +109,15 @@ class PetlibroApi:
                 self.on_token_change(token)
             return token
 
-    async def _raw(self, path: str, payload: dict, with_token: bool = True) -> dict:
+    async def _raw(
+        self, path: str, payload: dict, with_token: bool = True, attempts: int = 3
+    ) -> dict:
         headers = self._headers
         if not with_token:
             headers.pop("token", None)
         url = f"{self._base_url}{path}"
         last_err: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 async with self._session.post(
                     url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=20)
@@ -135,16 +137,21 @@ class PetlibroApi:
                 await asyncio.sleep(2 * (attempt + 1))
         raise PetlibroError(f"{path}: {type(last_err).__name__} {last_err}".strip())
 
-    async def request(self, path: str, payload: dict | None = None) -> Any:
-        """POST mit automatischem Neu-Login bei abgelaufenem Token."""
+    async def request(self, path: str, payload: dict | None = None, retry: bool = True) -> Any:
+        """POST mit automatischem Neu-Login bei abgelaufenem Token.
+
+        retry=False: bei Zeitüberschreitung nicht wiederholen (Befehle, die das Gerät
+        sonst doppelt ausführen könnte, z. B. Drehen oder Öffnen).
+        """
         payload = payload or {}
+        attempts = 3 if retry else 1
         if not self.token:
             await self.login()
-        data = await self._raw(path, payload)
+        data = await self._raw(path, payload, attempts=attempts)
         if data.get("code") == CODE_NOT_LOGGED_IN:
             _LOGGER.debug("Token abgelaufen, melde neu an")
             await self.login()
-            data = await self._raw(path, payload)
+            data = await self._raw(path, payload, attempts=attempts)
         if data.get("code") != CODE_OK:
             raise PetlibroError(f"{path}: {data.get('code')} {data.get('msg')}")
         return data.get("data")
@@ -233,7 +240,7 @@ class PetlibroApi:
     async def manual_feed_now(self, serial: str, plate: int) -> Any:
         """Öffnet den Deckel über der Kachel, die gerade vorne steht."""
         return await self.request(
-            "/device/wetFeedingPlan/manualFeedNow", {"deviceSn": serial, "plate": plate}
+            "/device/wetFeedingPlan/manualFeedNow", {"deviceSn": serial, "plate": plate}, retry=False
         )
 
     async def stop_feed_now(self, serial: str, feed_id: int) -> Any:
@@ -245,7 +252,7 @@ class PetlibroApi:
     async def rotate_one(self, serial: str) -> Any:
         """Dreht den Teller um eine Kachel weiter (Kachelnummer im Befehl ist egal)."""
         return await self.request(
-            "/device/wetFeedingPlan/platePositionChange", {"deviceSn": serial, "plate": 1}
+            "/device/wetFeedingPlan/platePositionChange", {"deviceSn": serial, "plate": 1}, retry=False
         )
 
     async def feed_audio(self, serial: str) -> Any:

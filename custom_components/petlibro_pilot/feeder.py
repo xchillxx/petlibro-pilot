@@ -54,6 +54,10 @@ EATING_COUNT_KEYS = ("todayEatingTimes", "eatingTimes", "todayEatingCount")
 
 # Radar meldet einen Fressbesuch beim Weggehen – kurz nach dem Schließen noch mitzählen.
 EATING_AFTER_CLOSE = timedelta(minutes=3)
+# So lange darf das Protokoll nach einem Schließbefehl auf „zu“ warten lassen.
+CLOSE_CONFIRM_AFTER = timedelta(minutes=3)
+# Bei einem Fehler beim Öffnen: so oft im Protokoll nachsehen, ob doch geöffnet wurde.
+OPEN_CONFIRM_TRIES = 4
 
 
 def _source_for(event_type: str) -> str:
@@ -79,6 +83,8 @@ def describe_source(source: str | None) -> str | None:
         "timer": "Zeit abgelaufen",
         "extern": "Petlibro-App oder Gerät",
         "restore": "nach HA-Neustart",
+        "nicht_zu": "Schließen nicht bestätigt – Deckel noch offen",
+        "nachschliessen": "erneutes Schließen",
     }.get(source.split(":", 1)[0], source)
 
 
@@ -135,6 +141,9 @@ class WetFeeder:
         self._finished_ids: list[Any] = []
         # Bis hierhin sind Deckel-Ereignisse des Protokolls bereits verarbeitet
         self._handled_until: datetime | None = None
+        # Nach einem Schließbefehl: auf „zu“ im Protokoll warten
+        self._close_check_at: datetime | None = None
+        self._close_retries = 0
         # Wann jede Schale zuletzt neu befüllt wurde (ISO, UTC); None = unbekannt
         self.tray_refilled: dict[int, str | None] = dict.fromkeys(PLATES)
 
@@ -256,6 +265,9 @@ class WetFeeder:
         if self.busy or self._lock.locked():
             return
         door = records_mod.latest_door_event(self.records) if self.records_ok else None
+        if self.active is None and self._close_check_at is not None and self.records_ok:
+            if self._check_close_confirmed(door):
+                return
         if self.active is None:
             if door and door.kind == records_mod.OPEN and self._is_new(door.at):
                 self._adopt_external(
@@ -279,6 +291,62 @@ class WetFeeder:
         self._cloud_missing += 1
         if self._cloud_missing >= EXTERNAL_CLOSE_CONFIRM_POLLS:
             self._finish_external(dt_util.utcnow(), "extern")
+
+    async def _confirm_opened(self, since: datetime) -> bool:
+        """Steht im Protokoll ein Öffnen seit `since`? (mehrere Versuche)"""
+        for attempt in range(OPEN_CONFIRM_TRIES):
+            if attempt:
+                await _pause(8)
+            end = dt_util.utcnow()
+            try:
+                work = await self.api.work_records(
+                    self.serial,
+                    int((since - timedelta(minutes=10)).timestamp() * 1000),
+                    int(end.timestamp() * 1000),
+                )
+            except PetlibroError:
+                continue
+            door = records_mod.latest_door_event(records_mod.flatten(work))
+            if door and door.kind == records_mod.OPEN and door.at >= since - timedelta(seconds=30):
+                return True
+        return False
+
+    def _check_close_confirmed(self, door: records_mod.DoorEvent | None) -> bool:
+        """Nach dem Schließen: Bestätigung abwarten, sonst nachschließen bzw. melden.
+
+        Gibt True zurück, wenn der weitere Abgleich in diesem Durchlauf entfallen soll.
+        """
+        assert self._close_check_at is not None
+        now = dt_util.utcnow()
+        if (
+            door is None
+            or door.kind == records_mod.CLOSED
+            or door.at > self._close_check_at + timedelta(seconds=30)  # neue Öffnung danach
+        ):
+            self._close_check_at = None
+            self._close_retries = 0
+            return False
+        if now - self._close_check_at < CLOSE_CONFIRM_AFTER:
+            return True  # noch warten, nicht als neue Öffnung übernehmen
+        if self._close_retries < 1:
+            self._close_retries += 1
+            self._close_check_at = None
+            _LOGGER.warning("%s: Schließen nicht bestätigt, schließe erneut", self.name)
+            self.hass.async_create_task(self._retry_close())
+            return True
+        # Aufgeben: wieder als offen anzeigen und melden
+        self._close_check_at = None
+        self._close_retries = 0
+        self._handled_until = None
+        self._adopt_external({"opened_at": door.at.isoformat(), "source": "nicht_zu"})
+        self._fail("Deckel ist laut Gerät nicht zugegangen – bitte erneut schließen", self.active["plate"], "close")
+        return True
+
+    async def _retry_close(self) -> None:
+        try:
+            await self.async_close(source="nachschliessen")
+        except HomeAssistantError:
+            pass  # bereits gemeldet
 
     def _is_new(self, at: datetime) -> bool:
         """Öffnung nach dem letzten von HA verarbeiteten Schließen?"""
@@ -477,7 +545,17 @@ class WetFeeder:
                 await self._rotate_to_locked(plate)
                 self.busy = "open"
                 self._notify()
-                result = await self.api.manual_feed_now(self.serial, plate)
+                started = dt_util.utcnow()
+                try:
+                    result = await self.api.manual_feed_now(self.serial, plate)
+                except PetlibroError as err:
+                    # Die Cloud antwortet manchmal zu spät, das Gerät öffnet trotzdem.
+                    if not await self._confirm_opened(started):
+                        raise
+                    _LOGGER.warning("%s: Öffnen meldete %s, Gerät hat aber geöffnet", self.name, err)
+                    result = None
+                self._close_check_at = None
+                self._close_retries = 0
                 feed_id = await self._find_feed_id(result)
                 now = dt_util.utcnow()
                 close_at = now + timedelta(minutes=duration_min)
@@ -648,10 +726,11 @@ class WetFeeder:
                         self.coordinator.update_plan(self.serial, plan)
                         feed_id = plan.get("manualFeedId")
                     if not isinstance(feed_id, int):
-                        # Nichts offen laut Cloud (z. B. am Gerät geschlossen).
-                        _LOGGER.info("%s: keine offene Fütterung gemeldet", self.name)
-                        break
+                        # Die Cloud meldet keine ID (None oder Platzhalter): mit dem
+                        # Platzhalter schließt stopFeedNow trotzdem (02.–11.12.2026 erprobt).
+                        feed_id = NO_FEED_ID
                     await self.api.stop_feed_now(self.serial, feed_id)
+                    self._close_check_at = dt_util.utcnow()
                     break
                 except PetlibroError as err:
                     last_err = err

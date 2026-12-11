@@ -700,3 +700,49 @@ async def test_tray_eaten_since_refill(hass, fake_cloud, freezer):
         "button", "press", {"entity_id": entity_id(hass, "button", "refill_all")}, blocking=True
     )
     assert feeder.tray_eaten_seconds(2) == 0
+
+
+async def test_open_timeout_but_device_opened(hass, fake_cloud):
+    """11.12.2026: manualFeedNow lief in eine Zeitüberschreitung, das Gerät öffnete trotzdem."""
+    fake_cloud.open_timeout = True
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="zeitplan:Frühstück")
+    assert feeder.is_open and not feeder.active.get("external")
+    assert feeder.last_error is None
+    assert hass.states.get(entity_id(hass, "sensor", "status")).state == "offen"
+
+
+async def test_close_sends_stop_even_without_feed_id(hass, fake_cloud):
+    """11.12.2026: Cloud meldete manualFeedId None, Schließen wurde nie gesendet."""
+    fake_cloud.plan_none = True
+    entry = await setup_entry(hass)
+    fake_cloud.door_open(at=_ago(5))
+    await _poll(hass, entry)
+    feeder = entry.runtime_data.feeders[SN]
+    assert feeder.is_open
+    await feeder.async_close(source="knopf")
+    assert ("close", 666666666) in fake_cloud.calls
+    await _poll(hass, entry)
+    assert not feeder.is_open
+
+
+async def test_unconfirmed_close_retries_then_shows_open(hass, fake_cloud, freezer):
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    fake_cloud.stop_ignored = True
+    await feeder.async_close(source="knopf")
+    await _poll(hass, entry)
+    assert not feeder.is_open  # noch innerhalb der Wartezeit
+    freezer.tick(timedelta(minutes=4))
+    await _poll(hass, entry)
+    await hass.async_block_till_done()
+    closes = [c for c in fake_cloud.calls if c[0] == "close"]
+    assert len(closes) == 2  # einmal nachgeschlossen
+    freezer.tick(timedelta(minutes=4))
+    await _poll(hass, entry)
+    state = hass.states.get(entity_id(hass, "sensor", "status"))
+    assert state.state == "offen"
+    assert state.attributes["grund"].startswith("Schließen nicht bestätigt")
+    assert "nicht zugegangen" in state.attributes["letzter_fehler"]
