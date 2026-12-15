@@ -852,3 +852,32 @@ async def test_close_failures_back_off(hass, fake_cloud, freezer):
     await hass.async_block_till_done()
     assert not feeder.is_open
     assert feeder.last_error is None
+
+
+async def test_open_works_while_close_hangs(hass, fake_cloud):
+    """15.12.2026: Gerät hing nach 2043, HA zeigte „offen“; erst neues Öffnen half."""
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    fake_cloud.fail_stop = 99
+    with pytest.raises(HomeAssistantError):
+        await feeder.async_close(source="knopf")
+    tries = fake_cloud.stop_tries
+    await feeder.async_open(2, 30, source="knopf")
+    assert fake_cloud.stop_tries == tries  # kein weiterer Schließversuch vorher
+    assert fake_cloud.calls[-1] == ("open", 2)
+    assert feeder.is_open and feeder.active["plate"] == 2
+    assert feeder.last_error is None
+    assert feeder.history[0]["closed_by"] == "neu_geoeffnet"
+
+
+async def test_open_continues_when_pre_close_fails(hass, fake_cloud):
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    fake_cloud.fail_stop = 3
+    await feeder.async_open(3, 30, source="knopf")
+    assert fake_cloud.stop_tries == 3
+    assert fake_cloud.calls[-1] == ("open", 3)
+    assert feeder.is_open and feeder.active["plate"] == 3
+    assert feeder.last_error is None

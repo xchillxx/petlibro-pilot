@@ -175,6 +175,7 @@ const STYLE = `
 .main.close { background:linear-gradient(90deg, var(--red), var(--orange)); color:#fff; box-shadow:0 6px 24px rgba(255,84,107,.35); }
 .main:disabled { opacity:.5; cursor:default; }
 .row2 { display:flex; gap:10px; }
+.reopen { width:100%; }
 .sec { flex:1; height:44px; border-radius:22px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
   color:#fff; font:600 14px var(--txt); cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; }
 .sec ha-icon { --mdc-icon-size:18px; color:var(--cyan); }
@@ -562,6 +563,7 @@ class PetlibroPilotCard extends HTMLElement {
         <button class="sec" data-act="rotate" ${busy || !m.online ? "disabled" : ""}><ha-icon icon="mdi:rotate-left"></ha-icon>${open ? "Nächste Kachel" : "Weiterdrehen"}</button>
         <button class="sec" data-act="sound" ${!m.online ? "disabled" : ""}><ha-icon icon="mdi:bell-ring-outline"></ha-icon>Ton</button>
       </div>
+      ${open ? `<button class="sec reopen" data-act="open" ${busy || !m.online ? "disabled" : ""} title="Öffnet Kachel ${m.plate} neu – hilft auch, wenn HA „offen“ zeigt, der Deckel aber zu ist oder das Gerät hängt"><ha-icon icon="mdi:bowl-mix"></ha-icon>Kachel ${m.plate} neu öffnen · ${dur} min</button>` : ""}
       <div><div class="lab">Neu befüllt</div><div class="chips">${[1, 2, 3]
         .map((k) => {
           const tr = m.trays[k];

@@ -91,6 +91,7 @@ def describe_source(source: str | None) -> str | None:
         "restore": "nach HA-Neustart",
         "nicht_zu": "Schließen nicht bestätigt – Deckel noch offen",
         "nachschliessen": "erneutes Schließen",
+        "neu_geoeffnet": "durch neues Öffnen ersetzt",
     }.get(source.split(":", 1)[0], source)
 
 
@@ -564,8 +565,7 @@ class WetFeeder:
         async with self._lock:
             try:
                 if self.active:
-                    await self._close_locked(source=f"{source}:vor_neuer_oeffnung")
-                    await _pause(3)
+                    await self._end_before_open(source)
                 self.busy = "rotate"
                 self._notify()
                 await self._rotate_to_locked(plate)
@@ -617,6 +617,28 @@ class WetFeeder:
                 self.busy = None
                 await self.coordinator.async_request_refresh()
                 self._notify()
+
+    async def _end_before_open(self, source: str) -> None:
+        """Vor einer neuen Öffnung die laufende beenden – notfalls ohne Schließbefehl.
+
+        15.12.2026: Nach einer Blockade (2043) nahm das Gerät stundenlang kein
+        `stopFeedNow` an, HA zeigte „offen“, obwohl der Deckel zu war. Erst Öffnen in
+        der Petlibro-App (`manualFeedNow`) löste das Gerät. Darum: Hängt das Schließen
+        schon, gar nicht erst versuchen; scheitert es jetzt, trotzdem öffnen.
+        """
+        if self._failed_rounds or self._blocked_tries:
+            _LOGGER.warning(
+                "%s: Schließen hängt – öffne ohne vorheriges Schließen (löst das Gerät)", self.name
+            )
+            self._finish_external(dt_util.utcnow(), "neu_geoeffnet")
+            return
+        try:
+            await self._close_locked(source=f"{source}:vor_neuer_oeffnung")
+        except HomeAssistantError:
+            _LOGGER.warning("%s: Schließen vor dem Öffnen fehlgeschlagen, öffne trotzdem", self.name)
+            self._finish_external(dt_util.utcnow(), "neu_geoeffnet")
+            return
+        await _pause(3)
 
     async def async_feed_audio(self) -> None:
         """Lockton am Gerät abspielen."""
