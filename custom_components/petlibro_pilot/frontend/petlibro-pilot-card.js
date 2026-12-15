@@ -1,6 +1,6 @@
 /* Petlibro Pilot – Dashboard-Karte für den Polar Wet Food Feeder (Healthmirror-Stil). */
 
-const CARD_VERSION = "0.5.2";
+const CARD_VERSION = "0.5.5";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_SHORT = { mon: "Mo", tue: "Di", wed: "Mi", thu: "Do", fri: "Fr", sat: "Sa", sun: "So" };
 const TRAY_COLOR = { 1: "#4FDBF5", 2: "#9970FF", 3: "#B2F259" };
@@ -47,6 +47,60 @@ function eatText(sec) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return s ? `${m} min ${s} s` : `${m} min`;
+}
+
+// Fresszeit heute: Minuten deutsch formatiert („13,6 min“, ab 1 h „1:05 h“)
+function minText(min) {
+  if (!Number.isFinite(min)) return "–";
+  if (min >= 60) return `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, "0")} h`;
+  return `${min.toLocaleString("de-DE", { maximumFractionDigits: 1 })} min`;
+}
+
+// Tagesverlauf der Fresszeit aus dem HA-Verlauf: {"JJJJ-MM-TT": [[Minute des Tages, Wert], …]}.
+// Petlibro setzt den Wert erst ein paar Minuten nach Mitternacht zurück → die ersten 6 min weglassen.
+function eatDays(entries) {
+  const days = {};
+  for (const e of entries || []) {
+    const v = Number(e.s);
+    const sec = e.lc ?? e.lu;
+    if (!Number.isFinite(v) || !sec) continue;
+    const t = new Date(sec * 1000);
+    const mins = t.getHours() * 60 + t.getMinutes();
+    if (mins < 6) continue;
+    const key = `${t.getFullYear()}-${t.getMonth() + 1}-${t.getDate()}`;
+    (days[key] = days[key] || []).push([mins, v]);
+  }
+  return days;
+}
+
+// Vergleich mit den Vortagen zur gleichen Uhrzeit (Ø der letzten bis zu 7 Tage, mind. 3).
+function eatCompare(days, now) {
+  const tMin = now.getHours() * 60 + now.getMinutes();
+  const atT = [];
+  const totals = [];
+  for (let i = 1; i <= 7; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const list = days?.[`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`];
+    if (!list || !list.length) continue;
+    let v = 0;
+    for (const [mins, val] of list) if (mins <= tMin) v = val;
+    atT.push(v);
+    totals.push(Math.max(...list.map((x) => x[1])));
+  }
+  if (atT.length < 3) return null;
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  return { expected: avg(atT), dayAvg: avg(totals), days: atT.length };
+}
+
+// Farbe der Tageszahl: im Soll grün, etwas drunter gelb, deutlich drunter orange/rot.
+function eatColor(today, cmp) {
+  if (!Number.isFinite(today)) return "var(--sec)";
+  if (!cmp || cmp.expected < 1.5) return today > 0 ? "var(--lime)" : "#fff";
+  const r = today / cmp.expected;
+  if (r >= 0.85) return "var(--lime)";
+  if (r >= 0.6) return "var(--yellow)";
+  if (r >= 0.4) return "var(--orange)";
+  return "var(--red)";
 }
 
 function eatShort(sec) {
@@ -139,6 +193,9 @@ const STYLE = `
   letter-spacing:1.1px; text-transform:uppercase; color:var(--sec); margin-bottom:14px; }
 .ctitle ha-icon { --mdc-icon-size:16px; margin-right:6px; color:var(--cyan); }
 .ctitle .l { display:flex; align-items:center; }
+.ctitle .st { display:flex; flex-direction:column; align-items:flex-end; text-transform:none; letter-spacing:0; line-height:1.1; }
+.eatday { font-family:ui-rounded, system-ui; font-size:24px; font-weight:800; text-shadow:0 0 16px currentColor; white-space:nowrap; }
+.eatsub { font-size:11px; font-weight:600; color:rgba(255,255,255,.85); margin-top:3px; text-align:right; }
 .banner { border-radius:18px; padding:12px 16px; margin-bottom:16px; font-size:14px; font-weight:600; display:flex; gap:10px; align-items:center; }
 .banner.warn { background:linear-gradient(90deg, var(--red), var(--orange)); box-shadow:0 0 24px rgba(255,84,107,.35); }
 .banner.hint { background:linear-gradient(90deg, var(--orange), var(--yellow)); color:#1a1300; }
@@ -175,7 +232,7 @@ const STYLE = `
 .main.close { background:linear-gradient(90deg, var(--red), var(--orange)); color:#fff; box-shadow:0 6px 24px rgba(255,84,107,.35); }
 .main:disabled { opacity:.5; cursor:default; }
 .row2 { display:flex; gap:10px; }
-.reopen { width:100%; }
+.sec.reopen { flex:none; width:100%; min-height:44px; }
 .sec { flex:1; height:44px; border-radius:22px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
   color:#fff; font:600 14px var(--txt); cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; }
 .sec ha-icon { --mdc-icon-size:18px; color:var(--cyan); }
@@ -292,6 +349,34 @@ class PetlibroPilotCard extends HTMLElement {
       this._fetch();
     }
     this._render();
+    this._fetchEatHistory();
+  }
+
+  async _fetchEatHistory() {
+    const id = this._dev?.entities?.eating_today;
+    if (!id || this._eatLoading || (this._eatAt && Date.now() - this._eatAt < 30 * 60000)) return;
+    this._eatLoading = true;
+    try {
+      const now = new Date();
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const res = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        entity_ids: [id],
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      this._eatDays = eatDays(res?.[id]);
+      this._eatAt = Date.now();
+    } catch (e) {
+      this._eatAt = Date.now() - 25 * 60000; // in 5 min erneut versuchen
+    }
+    this._eatLoading = false;
+    this._sig = "";
+    this._render();
   }
 
   async _fetch() {
@@ -306,6 +391,7 @@ class PetlibroPilotCard extends HTMLElement {
     this._loading = false;
     this._sig = "";
     this._render();
+    this._fetchEatHistory();
   }
 
   _refetchSoon() {
@@ -356,6 +442,12 @@ class PetlibroPilotCard extends HTMLElement {
         const e = this._st("eating_today");
         const v = e ? Number(e.state) : d.eating_today_min;
         return Number.isFinite(v) ? { min: v, count: e?.attributes?.mahlzeiten_heute ?? d.eating_count_today } : null;
+      })(),
+      // auf 5 min gerundet, damit die Karte nicht jede Sekunde neu zeichnet
+      eatCmp: (() => {
+        const now = new Date();
+        now.setMinutes(now.getMinutes() - (now.getMinutes() % 5), 0, 0);
+        return this._eatDays ? eatCompare(this._eatDays, now) : null;
       })(),
       battery: Number(this._st("battery")?.state),
       wifi: this._st("wifi_rssi")?.state,
@@ -493,7 +585,12 @@ class PetlibroPilotCard extends HTMLElement {
     }
     if (!m.online) banners.push(`<div class="banner hint">Gerät ist offline – Befehle kommen erst an, wenn es wieder verbunden ist.</div>`);
     r.querySelector(".banners").innerHTML = banners.join("");
-    r.querySelector(".ctitle .st").innerHTML = m.pos ? `Kachel ${m.pos} vorne` : "";
+    const cmp = m.eatCmp;
+    const today = m.eating?.min;
+    const sub = cmp ? `heute · Ø ${minText(cmp.expected)} bis jetzt` : "heute gefressen";
+    r.querySelector(".ctitle .st").innerHTML = m.eating
+      ? `<span class="eatday" style="color:${eatColor(today, cmp)}">${minText(today)}</span><span class="eatsub" title="${cmp ? `Ø ganzer Tag ${minText(cmp.dayAvg)} (letzte ${cmp.days} Tage)` : ""}">${sub}</span>`
+      : "";
   }
 
   _renderFeeder(m) {
