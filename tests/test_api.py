@@ -8,6 +8,7 @@ from custom_components.petlibro_pilot.api import (
     PetlibroApi,
     PetlibroAuthError,
     PetlibroError,
+    PetlibroLidBlocked,
     hash_password,
 )
 
@@ -76,3 +77,15 @@ async def test_login_sends_country(hass, aioclient_mock):
     )
     await api.login()
     assert aioclient_mock.mock_calls[0][2]["country"] == "DE"
+
+
+async def test_lid_blocked_code_2043(hass, aioclient_mock):
+    """15.12.2026: „电机异常无法关门“ beim Schließen, während die Katze fraß."""
+    aioclient_mock.post(
+        f"{BASE}/device/wetFeedingPlan/stopFeedNow",
+        json={"code": 2043, "msg": "电机异常无法关门"},
+    )
+    api = PetlibroApi(async_get_clientsession(hass), "a@b.de", "pw", "Europe/Berlin", token="T")
+    with pytest.raises(PetlibroLidBlocked):
+        await api.stop_feed_now("SN", 666666666)
+    assert len(aioclient_mock.mock_calls) == 1  # kein automatisches Nachschieben

@@ -16,9 +16,12 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from . import records as records_mod
-from .api import PetlibroApi, PetlibroError
+from .api import PetlibroApi, PetlibroError, PetlibroLidBlocked
 from .const import (
+    BLOCKED_MAX_RETRIES,
+    BLOCKED_RETRY_DELAY,
     CLOSE_RETRIES,
+    CLOSE_RETRY_BACKOFF_MIN,
     CLOSE_RETRY_DELAY_SECONDS,
     CLOUD_LOG_LENGTH,
     DEFAULT_DURATION_MIN,
@@ -30,6 +33,9 @@ from .const import (
     MAX_DURATION_MIN,
     MIN_DURATION_MIN,
     NO_FEED_ID,
+    PET_QUIET_SECONDS,
+    PET_WAIT_MAX,
+    PET_WAIT_STEP,
     PLATES,
     ROTATE_MAX_STEPS,
     ROTATE_POLL_SECONDS,
@@ -144,6 +150,14 @@ class WetFeeder:
         # Nach einem Schließbefehl: auf „zu“ im Protokoll warten
         self._close_check_at: datetime | None = None
         self._close_retries = 0
+        # Schließen nach Fehlern: Versuche bei blockiertem Deckel, fehlgeschlagene Runden
+        self._blocked_tries = 0
+        self._failed_rounds = 0
+        # Seit wann das Schließen wartet, weil die Katze noch frisst
+        self._pet_wait_since: datetime | None = None
+        # Kurzer Hinweis für Karte/Status (z. B. „wartet, Katze frisst“)
+        self.close_note: str | None = None
+        self._close_task: asyncio.Task | None = None
         # Wann jede Schale zuletzt neu befüllt wurde (ISO, UTC); None = unbekannt
         self.tray_refilled: dict[int, str | None] = dict.fromkeys(PLATES)
 
@@ -332,7 +346,7 @@ class WetFeeder:
             self._close_retries += 1
             self._close_check_at = None
             _LOGGER.warning("%s: Schließen nicht bestätigt, schließe erneut", self.name)
-            self.hass.async_create_task(self._retry_close())
+            self._start_close_task(self._retry_close())
             return True
         # Aufgeben: wieder als offen anzeigen und melden
         self._close_check_at = None
@@ -351,6 +365,16 @@ class WetFeeder:
     def _is_new(self, at: datetime) -> bool:
         """Öffnung nach dem letzten von HA verarbeiteten Schließen?"""
         return self._handled_until is None or at > self._handled_until
+
+    def _reset_close_trouble(self) -> None:
+        """Nach erfolgreichem Schließen bzw. neuer Öffnung: Fehlerzähler zurücksetzen."""
+        had_trouble = bool(self._blocked_tries or self._failed_rounds or self.close_note)
+        self._blocked_tries = 0
+        self._failed_rounds = 0
+        self._pet_wait_since = None
+        self.close_note = None
+        if had_trouble:
+            persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{self.serial}_error")
 
     def _adopt_external(self, info: dict[str, Any]) -> None:
         self.active = {
@@ -379,6 +403,8 @@ class WetFeeder:
         self._handled_until = max(closed, dt_util.utcnow())
         self.active = None
         self._cloud_missing = 0
+        self.last_error = None
+        self._reset_close_trouble()
         opened = dt_util.parse_datetime(finished.get("opened_at") or "")
         self._add_history(
             {
@@ -524,7 +550,7 @@ class WetFeeder:
         close_at = self.close_at
         if close_at is None or close_at <= dt_util.utcnow():
             _LOGGER.info("%s: Öffnung war beim Neustart überfällig, schließe jetzt", self.name)
-            self.hass.async_create_task(self.async_close(source="restore"))
+            self._start_close_task(self._auto_close("restore"))
         else:
             self._arm_close_timer(close_at)
 
@@ -556,6 +582,7 @@ class WetFeeder:
                     result = None
                 self._close_check_at = None
                 self._close_retries = 0
+                self._reset_close_trouble()
                 feed_id = await self._find_feed_id(result)
                 now = dt_util.utcnow()
                 close_at = now + timedelta(minutes=duration_min)
@@ -718,6 +745,8 @@ class WetFeeder:
         self.busy = "close"
         self._notify()
         last_err: Exception | None = None
+        closed = False
+        blocked = False
         try:
             for attempt in range(CLOSE_RETRIES):
                 try:
@@ -731,6 +760,14 @@ class WetFeeder:
                         feed_id = NO_FEED_ID
                     await self.api.stop_feed_now(self.serial, feed_id)
                     self._close_check_at = dt_util.utcnow()
+                    closed = True
+                    break
+                except PetlibroLidBlocked as err:
+                    # Katze im Weg: sofortiges Nachschieben hilft nicht und hat das
+                    # Gerät am 15.12.2026 stundenlang hängen lassen → in 1 min erneut.
+                    last_err = err
+                    blocked = True
+                    _LOGGER.warning("%s: Deckel blockiert beim Schließen: %s", self.name, err)
                     break
                 except PetlibroError as err:
                     last_err = err
@@ -740,17 +777,15 @@ class WetFeeder:
                     feed_id = None  # beim nächsten Versuch neu holen
                     if attempt < CLOSE_RETRIES - 1:
                         await _pause(CLOSE_RETRY_DELAY_SECONDS)
-            else:
-                # Deckel bleibt offen: in 5 Minuten erneut versuchen.
-                self._arm_close_timer(dt_util.utcnow() + timedelta(minutes=5))
-                self._fail(f"Schließen fehlgeschlagen: {last_err}", plate, source)
-                raise HomeAssistantError(f"Schließen fehlgeschlagen: {last_err}")
+            if not closed:
+                self._close_failed(blocked, last_err, plate, source)
         finally:
             self.busy = None
         finished = self.active or {}
         self._remember_finished(finished.get("feed_id"))
         self.active = None
         self.last_error = None
+        self._reset_close_trouble()
         self._cloud_missing = 0
         self._handled_until = dt_util.utcnow()
         if finished.get("opened_at"):
@@ -773,19 +808,98 @@ class WetFeeder:
         self._fire("closed", plate, source)
         _LOGGER.info("%s: geschlossen (%s)", self.name, source)
 
+    def _close_failed(
+        self, blocked: bool, err: Exception | None, plate: int | None, source: str
+    ) -> None:
+        """Schließen hat nicht geklappt: nächsten Versuch planen, melden, Fehler werfen."""
+        now = dt_util.utcnow()
+        if blocked and self._blocked_tries < BLOCKED_MAX_RETRIES:
+            self._blocked_tries += 1
+            self._arm_close_timer(now + BLOCKED_RETRY_DELAY)
+            message = "Deckel blockiert – frisst die Katze noch? Neuer Versuch in 1 min"
+            self.last_error = message
+            self.close_note = message
+            self._fire("blocked", plate, source)
+            raise HomeAssistantError(message)
+        self._failed_rounds += 1
+        delay = CLOSE_RETRY_BACKOFF_MIN[min(self._failed_rounds, len(CLOSE_RETRY_BACKOFF_MIN)) - 1]
+        self._arm_close_timer(now + timedelta(minutes=delay))
+        if blocked:
+            hint = " Der Deckel bleibt blockiert – bitte am Gerät nachsehen."
+        elif self._failed_rounds >= 2:
+            hint = (
+                " Das Gerät reagiert nicht auf Befehle – bitte nachsehen; hilft das nicht,"
+                " Strom (auch Batterien) 5 min trennen."
+            )
+        else:
+            hint = ""
+        self.close_note = None
+        self._fail(f"Schließen fehlgeschlagen: {err}.{hint} Neuer Versuch in {delay} min", plate, source)
+        raise HomeAssistantError(f"Schließen fehlgeschlagen: {err}")
+
+    async def _pet_is_eating(self) -> bool:
+        """Frisst die Katze gerade? (letzter Radar-Besuch erst vor Kurzem zu Ende)"""
+        now = dt_util.utcnow()
+        try:
+            work = await self.api.work_records(
+                self.serial,
+                int((now - timedelta(minutes=10)).timestamp() * 1000),
+                int(now.timestamp() * 1000),
+            )
+        except PetlibroError:
+            return False  # ohne Protokoll nicht blockieren
+        visits = records_mod.eating_visits(records_mod.flatten(work))
+        return bool(visits) and (now - visits[0][0]).total_seconds() < PET_QUIET_SECONDS
+
+    async def _wait_for_pet(self) -> bool:
+        """Vor dem automatischen Schließen: warten, solange die Katze frisst (max. 10 min).
+
+        Am 13. und 15.12.2026 schloss der Timer genau beim Fressen, das Gerät meldete
+        2043 (Deckel blockiert). Gibt True zurück, wenn das Schließen verschoben wurde.
+        """
+        if not self.active or self._lock.locked():
+            return False
+        now = dt_util.utcnow()
+        if self._pet_wait_since and now - self._pet_wait_since >= PET_WAIT_MAX:
+            return False
+        if not await self._pet_is_eating():
+            return False
+        if self._pet_wait_since is None:
+            self._pet_wait_since = now
+            _LOGGER.info("%s: Katze frisst gerade, Schließen wartet", self.name)
+        if not self.active:
+            return False
+        close_at = now + PET_WAIT_STEP
+        self.active["close_at"] = close_at.isoformat()
+        self.close_note = "Katze frisst gerade – Schließen wartet kurz"
+        self._arm_close_timer(close_at)
+        self._save_state()
+        self._notify()
+        return True
+
+    def _start_close_task(self, coro: Any) -> None:
+        """Schließ-Aufgabe starten und merken (beim HA-Stopp abbrechen)."""
+        task = self.hass.async_create_task(coro)
+        self._close_task = task
+        task.add_done_callback(
+            lambda t: setattr(self, "_close_task", None) if self._close_task is t else None
+        )
+
     def _arm_close_timer(self, close_at: datetime) -> None:
         self._cancel_close_timer()
 
         @callback
         def _due(_now: datetime) -> None:
             self._close_unsub = None
-            self.hass.async_create_task(self._auto_close())
+            self._start_close_task(self._auto_close())
 
         self._close_unsub = async_track_point_in_utc_time(self.hass, _due, close_at)
 
-    async def _auto_close(self) -> None:
+    async def _auto_close(self, source: str = "timer") -> None:
+        if await self._wait_for_pet():
+            return
         try:
-            await self.async_close(source="timer")
+            await self.async_close(source=source)
         except HomeAssistantError:
             pass  # bereits gemeldet
 
@@ -803,6 +917,8 @@ class WetFeeder:
 
     def shutdown(self) -> None:
         self._cancel_close_timer()
+        if self._close_task and not self._close_task.done():
+            self._close_task.cancel()
 
     def _fire(self, action: str, plate: int | None, source: str) -> None:
         self.hass.bus.async_fire(

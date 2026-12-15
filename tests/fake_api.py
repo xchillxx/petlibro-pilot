@@ -22,6 +22,8 @@ class FakeCloud:
         self.plan_none = False  # Cloud liefert manualFeedId None statt Platzhalter
         self.open_timeout = False  # manualFeedNow läuft in Zeitüberschreitung, Gerät öffnet trotzdem
         self.stop_ignored = False  # stopFeedNow ohne Fehler, Deckel bleibt aber offen
+        self.stop_tries = 0
+        self.stop_blocked = 0  # so oft meldet stopFeedNow 2043 (Deckel blockiert, Katze im Weg)
         self.devices = [
             {"deviceSn": "AF0001", "productName": "Polar Wet Food Feeder",
              "productIdentifier": "PLAF109", "name": "Katzen-Bar", "online": True,
@@ -157,6 +159,11 @@ class FakeApi:
 
     async def stop_feed_now(self, serial, feed_id):
         from custom_components.petlibro_pilot.api import PetlibroError
+        CLOUD.stop_tries += 1
+        if CLOUD.stop_blocked > 0:
+            from custom_components.petlibro_pilot.api import PetlibroLidBlocked
+            CLOUD.stop_blocked -= 1
+            raise PetlibroLidBlocked("/device/wetFeedingPlan/stopFeedNow: 2043 Deckel blockiert")
         if CLOUD.fail_stop > 0:
             CLOUD.fail_stop -= 1
             raise PetlibroError("kaputt")

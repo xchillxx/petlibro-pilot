@@ -93,6 +93,7 @@ class StatusSensor(PetlibroEntity, SensorEntity):
             "geoeffnet_um": active.get("opened_at"),
             "schliesst_um": active.get("close_at"),
             "letzter_fehler": self.feeder.last_error,
+            "hinweis": self.feeder.close_note,
             "geraet_status": self.feeder.real.get("runningState"),
             "gefressen_s": self.feeder.active_eaten_seconds,
         }

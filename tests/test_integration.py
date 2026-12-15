@@ -746,3 +746,109 @@ async def test_unconfirmed_close_retries_then_shows_open(hass, fake_cloud, freez
     assert state.state == "offen"
     assert state.attributes["grund"].startswith("Schließen nicht bestätigt")
     assert "nicht zugegangen" in state.attributes["letzter_fehler"]
+
+
+async def test_timer_close_waits_while_pet_eats(hass, fake_cloud, freezer):
+    """13./15.12.2026: Timer schloss, während die Katze fraß → 2043. Jetzt wird gewartet."""
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 10, source="knopf")
+    freezer.tick(timedelta(minutes=10, seconds=1))
+    fake_cloud.ate("40s", at=dt_util.utcnow() - timedelta(seconds=20))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert fake_cloud.stop_tries == 0
+    assert feeder.is_open
+    state = hass.states.get(entity_id(hass, "sensor", "status"))
+    assert state.attributes["hinweis"].startswith("Katze frisst")
+    # Eine Minute später ist der letzte Besuch 80 s her → noch warten
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert fake_cloud.stop_tries == 0
+    # Danach ruhig → schließen
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert fake_cloud.calls[-1] == ("close", 500)
+    assert not feeder.is_open
+    assert feeder.close_note is None
+
+
+async def test_timer_close_pet_wait_is_limited(hass, fake_cloud, freezer):
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 10, source="knopf")
+    freezer.tick(timedelta(minutes=10, seconds=1))
+    for _ in range(12):
+        fake_cloud.ate("30s", at=dt_util.utcnow() - timedelta(seconds=5))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        if not feeder.is_open:
+            break
+        freezer.tick(timedelta(minutes=1, seconds=1))
+    assert not feeder.is_open  # nach höchstens 10 min Warten trotzdem zu
+    assert fake_cloud.calls[-1] == ("close", 500)
+
+
+async def test_knopf_close_does_not_wait_for_pet(hass, fake_cloud):
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    fake_cloud.ate("40s")
+    await feeder.async_close(source="knopf")
+    assert not feeder.is_open
+
+
+async def test_blocked_lid_retries_every_minute(hass, fake_cloud, freezer):
+    """2043: nicht sofort nachschieben, sondern in 1 min erneut – ohne Dauerbenachrichtigung."""
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    fake_cloud.stop_blocked = 2
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}_feed", lambda e: events.append(e.data["action"]))
+    with pytest.raises(HomeAssistantError, match="blockiert"):
+        await feeder.async_close(source="knopf")
+    assert fake_cloud.stop_tries == 1  # kein sofortiges Nachschieben
+    state = hass.states.get(entity_id(hass, "sensor", "status"))
+    assert state.state == "offen"
+    assert "blockiert" in state.attributes["letzter_fehler"]
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert fake_cloud.stop_tries == 2 and feeder.is_open
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert not feeder.is_open
+    assert feeder.last_error is None
+    assert events == ["blocked", "blocked", "closed"]
+
+
+async def test_close_failures_back_off(hass, fake_cloud, freezer):
+    """15.12.2026: alle 9 min neun Anfragen über Stunden – jetzt wachsende Abstände."""
+    entry = await setup_entry(hass)
+    feeder = entry.runtime_data.feeders[SN]
+    await feeder.async_open(1, 30, source="knopf")
+    fake_cloud.fail_stop = 99
+    with pytest.raises(HomeAssistantError):
+        await feeder.async_close(source="knopf")
+    assert fake_cloud.stop_tries == 3
+    assert "Neuer Versuch in 5 min" in feeder.last_error
+    freezer.tick(timedelta(minutes=5, seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert fake_cloud.stop_tries == 6
+    assert "Neuer Versuch in 10 min" in feeder.last_error
+    assert "Strom" in feeder.last_error
+    freezer.tick(timedelta(minutes=6))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert fake_cloud.stop_tries == 6  # erst nach 10 min wieder
+    fake_cloud.fail_stop = 0
+    freezer.tick(timedelta(minutes=4, seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert not feeder.is_open
+    assert feeder.last_error is None

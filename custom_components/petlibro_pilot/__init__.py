@@ -9,8 +9,8 @@ import logging
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -156,6 +156,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: PetlibroConfigEntry) -> 
     for feeder in feeders.values():
         entry.async_on_unload(coordinator.async_add_listener(feeder.handle_cloud_update))
         feeder.handle_cloud_update()
+
+    @callback
+    def _on_stop(_event: Event) -> None:
+        # Laufende Schließversuche nicht bis zum Ende des HA-Stopps hängen lassen;
+        # nach dem Neustart übernimmt async_restore.
+        for feeder in feeders.values():
+            feeder.shutdown()
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _on_stop))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

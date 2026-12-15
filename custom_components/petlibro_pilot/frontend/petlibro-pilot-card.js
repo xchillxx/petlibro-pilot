@@ -478,7 +478,9 @@ class PetlibroPilotCard extends HTMLElement {
       <span class="pill" style="color:${m.master ? "var(--cyan)" : "var(--ter)"}"><span class="dot"></span>Zeitpläne ${m.master ? "an" : "aus"}</span>`;
     const banners = [];
     if (m.blocked) banners.push(`<div class="banner warn">⚠︎ Deckel blockiert – bitte am Gerät prüfen.</div>`);
-    if (m.status === "fehler" && m.statusAttr.letzter_fehler)
+    if (m.statusAttr.hinweis && m.statusAttr.hinweis !== m.statusAttr.letzter_fehler)
+      banners.push(`<div class="banner hint">${esc(m.statusAttr.hinweis)}</div>`);
+    if (["fehler", "offen"].includes(m.status) && m.statusAttr.letzter_fehler)
       banners.push(`<div class="banner warn">⚠︎ ${esc(m.statusAttr.letzter_fehler)}</div>`);
     if (m.status === "offen") {
       const since = m.openedAt ? `seit ${hm(m.openedAt)}` : "";

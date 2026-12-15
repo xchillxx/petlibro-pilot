@@ -41,6 +41,18 @@ EXTRA_INTERVAL = timedelta(minutes=5)
 CLOUD_LOG_LENGTH = 80
 CLOSE_RETRIES = 3
 CLOSE_RETRY_DELAY_SECONDS = 10.0
+# Gerätebefehle (Öffnen/Schließen): Die Cloud antwortet erst, wenn das Gerät fertig ist.
+COMMAND_TIMEOUT_SECONDS = 45
+# Schließen nach Ablauf der Zeit verschieben, solange die Katze frisst: Das Radar meldet
+# einen Besuch erst beim Weggehen; liegt der letzte so kurz zurück, ist sie meist noch da.
+PET_QUIET_SECONDS = 90
+PET_WAIT_STEP = timedelta(minutes=1)
+PET_WAIT_MAX = timedelta(minutes=10)
+# Deckel blockiert (Code 2043): so oft im Minutentakt erneut schließen …
+BLOCKED_RETRY_DELAY = timedelta(minutes=1)
+BLOCKED_MAX_RETRIES = 8
+# … danach (und nach Zeitüberschreitungen) mit wachsendem Abstand (Minuten).
+CLOSE_RETRY_BACKOFF_MIN = (5, 10, 20, 30)
 
 EVENT_FEED = f"{DOMAIN}_feed"  # data: device_sn, action (opened/closed/failed), plate, source
 EVENT_LITTER = f"{DOMAIN}_litter"  # data: device_sn, action (problem/ok/visit), …

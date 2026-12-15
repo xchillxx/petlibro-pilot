@@ -10,7 +10,14 @@ from typing import Any
 
 import aiohttp
 
-from .const import API_BASE_URL, APP_ID, APP_SN, APP_VERSION, LOGIN_COUNTRY
+from .const import (
+    API_BASE_URL,
+    APP_ID,
+    APP_SN,
+    APP_VERSION,
+    COMMAND_TIMEOUT_SECONDS,
+    LOGIN_COUNTRY,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -18,6 +25,8 @@ CODE_OK = 0
 CODE_NOT_LOGGED_IN = 1009
 CODE_ILLEGAL_PASSWORD = 1102
 CODE_ACCOUNT_NOT_FOUND = 1103
+# „电机异常无法关门“ – Motor kann den Deckel nicht schließen (Katze am Napf, Einklemmschutz)
+CODE_LID_BLOCKED = 2043
 
 
 class PetlibroError(Exception):
@@ -26,6 +35,10 @@ class PetlibroError(Exception):
 
 class PetlibroAuthError(PetlibroError):
     """Login abgelehnt (E-Mail/Passwort falsch)."""
+
+
+class PetlibroLidBlocked(PetlibroError):
+    """Das Gerät konnte den Deckel nicht bewegen (Code 2043, meist Katze im Weg)."""
 
 
 def hash_password(password: str) -> str:
@@ -110,7 +123,12 @@ class PetlibroApi:
             return token
 
     async def _raw(
-        self, path: str, payload: dict, with_token: bool = True, attempts: int = 3
+        self,
+        path: str,
+        payload: dict,
+        with_token: bool = True,
+        attempts: int = 3,
+        timeout: float = 20,
     ) -> dict:
         headers = self._headers
         if not with_token:
@@ -120,7 +138,7 @@ class PetlibroApi:
         for attempt in range(attempts):
             try:
                 async with self._session.post(
-                    url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=20)
+                    url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=timeout)
                 ) as resp:
                     if resp.status >= 500:
                         last_err = PetlibroError(f"{path}: HTTP {resp.status}")
@@ -137,7 +155,13 @@ class PetlibroApi:
                 await asyncio.sleep(2 * (attempt + 1))
         raise PetlibroError(f"{path}: {type(last_err).__name__} {last_err}".strip())
 
-    async def request(self, path: str, payload: dict | None = None, retry: bool = True) -> Any:
+    async def request(
+        self,
+        path: str,
+        payload: dict | None = None,
+        retry: bool = True,
+        timeout: float = 20,
+    ) -> Any:
         """POST mit automatischem Neu-Login bei abgelaufenem Token.
 
         retry=False: bei Zeitüberschreitung nicht wiederholen (Befehle, die das Gerät
@@ -147,11 +171,13 @@ class PetlibroApi:
         attempts = 3 if retry else 1
         if not self.token:
             await self.login()
-        data = await self._raw(path, payload, attempts=attempts)
+        data = await self._raw(path, payload, attempts=attempts, timeout=timeout)
         if data.get("code") == CODE_NOT_LOGGED_IN:
             _LOGGER.debug("Token abgelaufen, melde neu an")
             await self.login()
-            data = await self._raw(path, payload, attempts=attempts)
+            data = await self._raw(path, payload, attempts=attempts, timeout=timeout)
+        if data.get("code") == CODE_LID_BLOCKED:
+            raise PetlibroLidBlocked(f"{path}: {data.get('code')} Deckel blockiert ({data.get('msg')})")
         if data.get("code") != CODE_OK:
             raise PetlibroError(f"{path}: {data.get('code')} {data.get('msg')}")
         return data.get("data")
@@ -240,13 +266,24 @@ class PetlibroApi:
     async def manual_feed_now(self, serial: str, plate: int) -> Any:
         """Öffnet den Deckel über der Kachel, die gerade vorne steht."""
         return await self.request(
-            "/device/wetFeedingPlan/manualFeedNow", {"deviceSn": serial, "plate": plate}, retry=False
+            "/device/wetFeedingPlan/manualFeedNow",
+            {"deviceSn": serial, "plate": plate},
+            retry=False,
+            timeout=COMMAND_TIMEOUT_SECONDS,
         )
 
     async def stop_feed_now(self, serial: str, feed_id: int) -> Any:
-        """Schließt den Deckel einer manuellen Fütterung."""
+        """Schließt den Deckel einer manuellen Fütterung.
+
+        Die Cloud antwortet erst, wenn das Gerät fertig ist (13.12.2026: Antwort kam erst,
+        als die Katze weg war). Darum lange warten und nicht selbst nachschieben – sonst
+        stapeln sich Befehle, die das Gerät später nacheinander abarbeitet.
+        """
         return await self.request(
-            "/device/wetFeedingPlan/stopFeedNow", {"deviceSn": serial, "feedId": feed_id}
+            "/device/wetFeedingPlan/stopFeedNow",
+            {"deviceSn": serial, "feedId": feed_id},
+            retry=False,
+            timeout=COMMAND_TIMEOUT_SECONDS,
         )
 
     async def rotate_one(self, serial: str) -> Any:
